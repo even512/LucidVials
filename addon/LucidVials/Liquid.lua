@@ -105,6 +105,8 @@ Liquid.PISTON = { piston = 0.15, gap = 0.25, margin = 0.5, slope = 0.05, axGain 
     ruckK = 260, ruckDamp = 14, ruckKick = 0.9, ruckSleep = 0.002,
     colorFromBase = 1.6 }
 Liquid.STYLES = { edge = true, piston = true }
+-- Kolben der Raid-Kacheln (opts.cap): Farbe/Deckkraft dezent (kleiner Massstab), Breite = scale x PISTON.piston x Hoehe (Standard 0,5)
+Liquid.CAP = { r = 0.62, g = 0.62, b = 0.68, a = 0.8 }
 -- Plaketten-Kammer (opts.lite): Abweichungen von PISTON fuer ~8 px hohe Roehren (Spieltest 18.11.: "bewegt sich
 -- nichts" - bei 8 px waren Drift < 0,2 px/s, Luftspalt 2 px und die Duennen-Daempfung (8/19)^1,5 = 0,27 unsichtbar).
 -- gap: Luftspalt (x Hoehe; uf-air wird per v-Ausschnitt angepasst, die Oberflaeche liegt dann wieder auf der Textur-
@@ -282,11 +284,31 @@ end
 
 --- Wanderndes Glanzlicht, ein Bild: Lage aus Physics.yaw (lesbare eigene Zahlen, nie Leben). Setter nur, wenn sich Winkel,
 --- Drehrate, Layout/Darstellung oder (Kolben-Kammer) die Oberflaeche bewegt haben - im Stand nichts.
-local function stepReflex(lb)
+-- Werte der Bewegungsphysik, die fuer ALLE Roehren im selben Bild gleich sind (Physics.Step laeuft einmal je Bild vor den Roehren):
+-- stepAll fuellt sie einmal (Liquid.FrameShared), Schritte desselben Bildes lesen sie statt je Roehre sieben Mal Compat.Num zu rufen.
+-- Gilt nur, wenn die Zeit t des Schritts die des Fuellens ist; sonst rechnet jeder Schritt wie bisher selbst.
+local shared = { t = nil }
+function Liquid.FrameShared(t)
     local PH = ns.LiquidPhysics
-    local yaw = PH and Compat.Num(PH.yaw) or 0
-    local spin = PH and Compat.Num(PH.spin) or 0
-    local pitch = PH and Compat.Num(PH.pitch) or 0
+    local s = shared
+    s.PH = PH
+    s.ax, s.axG = PH and Compat.Num(PH.ax), PH and Compat.Num(PH.axG)
+    s.jolts = PH and Compat.Num(PH.jolts)
+    s.shake = PH and Compat.Num(PH.shake) or 0
+    s.yaw, s.spin, s.pitch = PH and Compat.Num(PH.yaw) or 0, PH and Compat.Num(PH.spin) or 0, PH and Compat.Num(PH.pitch) or 0
+    s.t = t
+end
+
+local function stepReflex(lb, t)
+    local yaw, spin, pitch
+    if t ~= nil and shared.t == t then
+        yaw, spin, pitch = shared.yaw, shared.spin, shared.pitch
+    else
+        local PH = ns.LiquidPhysics
+        yaw = PH and Compat.Num(PH.yaw) or 0
+        spin = PH and Compat.Num(PH.spin) or 0
+        pitch = PH and Compat.Num(PH.pitch) or 0
+    end
     local piston = lb.style == "piston"
     if not lb.glintDirty and lb.glYaw == yaw and lb.glSpin == spin and lb.glPitch == pitch and lb.glStyle == lb.style
         and not (piston and lb.pMoved) then return end
@@ -483,6 +505,15 @@ function Liquid.Create(parent, opts)
         addMask(lb.surface, lb.fillMask)
         lb.rimEnd = newMask(fi, Liquid.ENDFADE_TEX)
         createChamber(lb, fi)
+        -- opts.cap (Raid-Kacheln, 1.2.0): Kolben an der Fuellkante wie bei Spieler/Ziel (eine feste Textur, vom Engine-Anker an die Fuellung
+        -- gehaengt, keine Lua-Kosten je Bild); er ersetzt den hellen Meniskus-Strich (lb.surface) dort
+        if opts.cap then
+            lb.cap = true
+            lb.piston = snap(lb.top:CreateTexture(nil, "ARTWORK", nil, 3))
+            lb.piston:SetTexture(Liquid.PISTON_TEX)
+            lb.piston:SetVertexColor(Liquid.CAP.r, Liquid.CAP.g, Liquid.CAP.b, Liquid.CAP.a) -- dezent: dunkles Metall statt leuchtend
+            addMask(lb.piston, lb.fillMask)
+        end
         lb.bubbles:SetAlpha(LITE_P.bubbleAlpha)
         Liquid.SetTint(lb, { tex = "mono", color = { 0.46, 0.82, 0.30 } })
         Liquid.SetStyle(lb, "piston")
@@ -728,7 +759,8 @@ function Liquid.Layout(lb, region, level, fallbackW, fallbackH)
     lb.fill:SetPoint("TOPLEFT", root, "TOPLEFT", -u, 0)
     -- ueber das Fuellungsende hinaus (die Abdeckung bildet die Kante)
     local piston = lb.style == "piston"
-    lb.fill:SetPoint("BOTTOMRIGHT", lb.barTex or root, "BOTTOMRIGHT", u + (piston and 0 or Liquid.EDGE.reach * h), 0)
+    -- Kolben-Roehren (opts.cap, Raid-Kacheln): die Fluessigkeit endet genau an der Fuell-Textur, dort sitzt der Kolben (kein Ueberstand u)
+    lb.fill:SetPoint("BOTTOMRIGHT", lb.barTex or root, "BOTTOMRIGHT", (lb.cap and 0 or u) + (piston and 0 or Liquid.EDGE.reach * h), 0)
     under(lb.fillIn)
     for _, t in ipairs({ lb.base, lb.flow, lb.flow2, lb.bubbles }) do t:SetAllPoints(lb.fillIn) end
     placeEdge(lb, lb.cover)
@@ -755,7 +787,7 @@ function Liquid.Layout(lb, region, level, fallbackW, fallbackH)
     if lb.piston then
         lb.piston:ClearAllPoints()
         lb.piston:SetPoint("CENTER", lb.barTex or root, "RIGHT", 0, 0)
-        lb.piston:SetSize(math.max(2, P.piston * h), h)
+        lb.piston:SetSize(math.max(2, P.piston * h * (lb.capScale or 1)), h)
     end
     layoutPiston(lb)
     -- Masken (Form nach Seitenverhaeltnis)
@@ -880,6 +912,7 @@ function Liquid.SetTint(lb, tint)
     local c = tint.color
     lb.tint = c
     lb.flow2:SetVertexColor(c[1], c[2], c[3])
+    lb.flowR, lb.flow2R = nil, nil -- Zwischenspeicher der Strom-Farben (Liquid.Step) verwerfen
     local b = tint.base or { c[1] * 0.55, c[2] * 0.55, c[3] * 0.55 }
     lb.base:SetVertexColor(b[1], b[2], b[3])
     lb.flow:SetVertexColor(c[1], c[2], c[3])
@@ -946,6 +979,7 @@ function layoutPiston(lb)
     lb.caustic:ClearAllPoints()
     lb.caustic:SetAllPoints(lb.fillIn)
     lb.pDirty = true
+    lb.sliceGen = (lb.sliceGen or 0) + 1 -- Scheiben-Zwischenspeicher (pistonTail) verwerfen
 end
 
 --- senkrechte Versaetze ohne pcall (Methode einmal geprueft): linke Ecken dl, rechte dr
@@ -1066,94 +1100,9 @@ local function stepBreak(lb, t)
 end
 
 --- Kolben-Kammer, ein Bild: Eingaenge lesen, Feld rechnen, Scheiben/Effekte setzen (nur solange sich etwas bewegt)
-local function stepPiston(lb, t)
-    local P, S, W = lb.PP, Liquid.SURFACE, ns.LiquidWave
-    local f, h, w = lb.field, lb.h or 10, lb.w or 100
-    local dt = t - (lb.pT or t)
-    lb.pT = t
-    if dt > 0.1 then dt = 0.1 elseif dt < 0 then dt = 0 end
-    -- Kammerlaenge: lesbare Breite der Fuellung, sonst Annahme (secret: nur an Compat.Num, nie verglichen)
-    local len
-    if lb.barTex then
-        local okW, fw = pcall(lb.barTex.GetWidth, lb.barTex)
-        len = okW and Compat.Num(fw) or nil
-    end
-    -- ohne Schwappen (Plaketten ausserhalb der Auswahl, SetSloshEnabled): glatte Kammer, keine Wellensimulation; nur
-    -- Kaustik laeuft weiter (Koerper und Blaeschen in Liquid.Step), die Scheiben werden einmal flach gelegt
-    if lb.waveOff then
-        lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (P.causticTile * h * 2), t * 0.017, t * 0.017 + 1 / P.causticTile)
-        if not lb.pDirty then return end
-        lb.caustic:SetAlpha(P.caustic)
-    end
-    local live = not lb.waveOff
-    if len and len >= 1 then
-        if live and lb.lenPx and dt > 0 and math.abs(len - lb.lenPx) > 0.25 then
-            -- Kolben bewegt sich: faehrt er zum Rohrbeginn (Leben sinkt), drueckt er die Fluessigkeit dort hoch
-            local amount = -(len - lb.lenPx) / dt / h * P.push * ((h / P.hRef) ^ P.thinPow > 1 and 1 or (h / P.hRef) ^ P.thinPow)
-            if amount > P.pushMax then amount = P.pushMax elseif amount < -P.pushMax then amount = -P.pushMax end
-            W.Push(f, amount)
-            lb.pDirty = true
-        end
-        lb.lenPx = len
-    else
-        len = w * P.fallbackLen
-        lb.lenPx = nil
-    end
-    local calm = (h / P.hRef) ^ P.thinPow -- duenne Roehren ruhiger
-    if calm > 1 then calm = 1 end
-    calm = calm * (lb.motion or 1)
-    -- Laengsbeschleunigung -> Randsteigung (Ruhelage wie eine Wasserwaage); fehlt Physics.ax: aus tilt/wave
-    local PH = ns.LiquidPhysics
-    local ax = PH and Compat.Num(PH.ax)
-    local axG = PH and Compat.Num(PH.axG)
-    local s
-    if axG then -- Glas-Modell: Neigung = (a/g) x Kammerlaenge in Roehrenhoehen x EIN globaler Faktor
-        s = -axG * len / h * P.glass * calm
-    elseif ax then
-        s = -ax * P.axGain * len / h * calm
-    else
-        s = (lb.tilt + lb.wave * S.waveTilt) * P.slope * len / h * calm
-    end
-    if s > P.maxSlope then s = P.maxSlope elseif s < -P.maxSlope then s = -P.maxSlope end
-    if not live then s = 0 end
-    W.SetSlope(f, s)
-    lb.dT = s
-    -- Stoesse: Zaehler der Physik, sonst Spruenge der Welle
-    local jc = PH and Compat.Num(PH.jolts)
-    if not live then
-        lb.joltSeen = jc
-    elseif jc then
-        if lb.joltSeen and jc ~= lb.joltSeen then
-            local kind = PH.joltKind
-            if type(kind) ~= "string" or not W.KICK[kind] then kind = "land" end
-            local dv = Compat.Num(PH.joltDv)
-            jolt(lb, kind, (Compat.Num(PH.joltStrength) or 0.5) * calm, len, h, (dv and dv > 0) and dv * P.glass * P.eta * calm or nil)
-        end
-        lb.joltSeen = jc
-    else
-        local aw = math.abs(lb.wave or 0)
-        if dt > 0 and (aw - (lb.lastAw or 0)) / dt > P.waveJump then jolt(lb, "land", aw * calm, len, h) end
-        lb.lastAw = aw
-    end
-    -- Treffer-Ruck: gedaempfte Feder, verschiebt die ganze Oberflaeche kurz
-    local ruckOn = lb.ruck ~= 0 or lb.ruckV ~= 0
-    if ruckOn then
-        local n = math.ceil(dt / (1 / 120))
-        local sd = n > 0 and dt / n or 0
-        for _ = 1, n do
-            lb.ruckV = lb.ruckV + (-P.ruckK * lb.ruck - P.ruckDamp * lb.ruckV) * sd
-            lb.ruck = lb.ruck + lb.ruckV * sd
-        end
-        if math.abs(lb.ruck) < P.ruckSleep * h and math.abs(lb.ruckV) < P.ruckSleep * h * 10 then lb.ruck, lb.ruckV = 0, 0 end
-    end
-    local moving = live and W.Step(f, dt)
-    -- Bewegungsmass (0..1): Kaustik, Blaeschen, Schaum
-    local shake = PH and Compat.Num(PH.shake) or 0
-    local e = math.min(1, math.sqrt(f.energy) * P.eGain + shake)
-    lb.caustic:SetAlpha(P.caustic + P.causticMove * e)
-    local ct = P.causticTile * h
-    lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (ct * 2), t * 0.017, t * 0.017 + h / ct)
-    lb.bubbles:SetAlpha((P.bubbleAlpha or Liquid.BUBBLES.alpha) * (1 + P.bubbleBoost * e))
+--- Schlussteil von stepPiston, REFERENZ (Stand vor der Optimierung 1.2.0, unveraendert): nur fuer den Referenzpfad stepPistonRef
+local function pistonTailRef(lb, t, dt, len, h, w, P, f, ruckOn, moving, e)
+    local W = ns.LiquidWave
     local dropsOn = lb.dropsOn > 0
     if not (moving or ruckOn or lb.pDirty or dropsOn or lb.wetOn) then return end
     lb.pDirty = false
@@ -1274,6 +1223,405 @@ local function stepPiston(lb, t)
     end
 end
 
+--- Schlussteil von stepPiston (Scheibenhoehen, Schaum, Naesse, Tropfen), optimiert: gleiche Rechnung wie pistonTailRef, aber die Setter
+--- (je Scheibe 9 Aufrufe: Luft 4, Licht 4, Verlauf 1) nur bei geaenderten Werten und nur fuer Scheiben, die nicht ganz hinter dem
+--- Fuellungsende (Kammer-Clip) liegen; Zwischenspeicher je Roehre, der bei neuem Aufbau (lb.sliceGen) verworfen wird.
+local function pistonTail(lb, t, dt, len, h, w, P, f, ruckOn, moving, e)
+    local W = ns.LiquidWave
+    local dropsOn = lb.dropsOn > 0
+    if not (moving or ruckOn or lb.pDirty or dropsOn or lb.wetOn) then return end
+    lb.pDirty = false
+    local pf = Liquid.prof
+    local now_ = pf and pf.now
+    local p0 = now_ and now_()
+    -- Scheibengrenzen: Hoehe (weich begrenzt), Schaum, Naessefilm
+    local nsl = lb.sliceN
+    local sw = w / nsl
+    local hk, wk, fk = lb.hk, lb.wk, lb.fk
+    local upL, dnL = P.upGap * P.gap * h, P.down * h
+    local wetAny = false
+    local decay = P.wetDecay * h * dt
+    -- erst die Rohhoehen, dann EIN Faktor fuer das ganze Profil (Form bleibt, kein Plateau an einer festen Stelle)
+    local hi, lo, xHi = 0, 0, 0
+    for k = 0, nsl do
+        local xn = k * sw / len
+        if xn > 1 then xn = 1 end
+        local raw = W.Sample(f, xn) * h + lb.ruck
+        hk[k] = raw
+        if raw > hi then hi, xHi = raw, math.min(k * sw, len) elseif raw < lo then lo = raw end
+    end
+    local raw1 = W.Sample(f, 1) * h + lb.ruck
+    if raw1 > hi then hi, xHi = raw1, math.min(len, w) elseif raw1 < lo then lo = raw1 end
+    -- Ueberschwappen: Kamm (ungedaempft) im Verhaeltnis zur Darstellungsgrenze; ueber BREAK.crest bricht die Welle
+    lb.crest = upL > 0 and hi / upL or 0
+    if lb.crest > Liquid.BREAK.crest and lb.brkFoam then breakWave(lb, xHi, len, h, now()) end
+    local scale = 1
+    if hi > upL then scale = upL / hi end
+    if -lo > dnL and dnL / -lo < scale then scale = dnL / -lo end
+    lb.pMoved, lb.pScale, lb.pLen = true, scale, len -- Oberflaeche bewegt: das Glanzlicht folgt (stepReflex)
+    lb.pDraws = (lb.pDraws or 0) + 1 -- Zaehler fuer Diagnose/Tests (Oberflaeche neu gezeichnet)
+    for k = 0, nsl do
+        local xn = k * sw / len
+        if xn > 1 then xn = 1 end
+        local y = hk[k] * scale
+        hk[k] = y
+        local foam = math.abs(W.Speed(f, xn)) * P.foam + math.max(0, y / h) * P.foamCrest * e
+        fk[k] = foam > 1 and 1 or foam
+        local wv = wk[k] - decay
+        if wv < y then wv = y end
+        wk[k] = wv
+        if wv - y > 0.2 then wetAny = true end
+    end
+    -- Farben: Licht wie Fluessigkeit (lb.glowRGB), Schaum -> weiss und kraeftiger; Naesse nur, wo sie ueber der Oberflaeche liegt
+    local gr, gg, gb = lb.glowR or 1, lb.glowG or 1, lb.glowB or 1
+    local ga = P.glowAlpha
+    for k = 0, nsl do
+        local c, fo = lb.glowC[k], fk[k]
+        c.r, c.g, c.b = gr + (1 - gr) * fo, gg + (1 - gg) * fo, gb + (1 - gb) * fo
+        c.a = ga + (1 - ga) * fo
+        local wc = lb.wetC[k]
+        local wa = (wk[k] - hk[k]) / (P.wetBand * h)
+        wc.r, wc.g, wc.b, wc.a = gr, gg, gb, P.wetAlpha * (wa > 1 and 1 or wa)
+    end
+    if pf then
+        local p1 = now_()
+        pf.tcalc, p0 = pf.tcalc + (p1 - p0), p1
+    end
+    -- Zwischenspeicher der zuletzt gesetzten Werte (Roehre, Scheibe); neu bei neuem Aufbau/Stil (lb.sliceGen)
+    local tc = lb.tc
+    if not tc or tc.gen ~= lb.sliceGen then
+        tc = { gen = lb.sliceGen, yL = {}, yR = {}, gc = {}, wL = {}, wR = {}, wg = {}, wA = {} }
+        lb.tc = tc
+    end
+    -- Scheiben ganz hinter dem Fuellungsende (Kammer-Clip) sind unsichtbar: Rand von mindestens 3 Scheiben bzw. 1/4 Breite, falls die
+    -- Fuellung im selben Bild waechst; sie werden aktualisiert, sobald sie in den Rand ruecken (Zwischenspeicher weicht dann ab)
+    local last = nsl
+    if len < w then
+        local lim = len + math.max(3 * sw, 0.25 * w)
+        last = math.min(nsl, math.floor(lim / sw) + 1)
+    end
+    local vtx, gradOK = lb.vtx, lb.gradOK
+    local airS, glowS, glowC = lb.airS, lb.glowS, lb.glowC
+    local yLc, yRc, gcc = tc.yL, tc.yR, tc.gc
+    -- Luft und Licht: gleiche Hoehen an den Scheibenraendern
+    if vtx then
+        for i = 1, last do
+            local yl, yr = hk[i - 1], hk[i]
+            if yLc[i] ~= yl or yRc[i] ~= yr then
+                yLc[i], yRc[i] = yl, yr
+                shiftV(lb, airS[i], yl, yr)
+                shiftV(lb, glowS[i], yl, yr)
+            end
+        end
+    end
+    if pf then
+        local p1 = now_()
+        pf.tair, p0 = pf.tair + (p1 - p0), p1
+    end
+    -- Verlauf des Lichts (nur bei geaenderten Farben)
+    if gradOK then
+        for i = 1, last do
+            local c0, c1 = glowC[i - 1], glowC[i]
+            local o = (i - 1) * 8
+            if gcc[o + 1] ~= c0.r or gcc[o + 2] ~= c0.g or gcc[o + 3] ~= c0.b or gcc[o + 4] ~= c0.a
+                or gcc[o + 5] ~= c1.r or gcc[o + 6] ~= c1.g or gcc[o + 7] ~= c1.b or gcc[o + 8] ~= c1.a then
+                gcc[o + 1], gcc[o + 2], gcc[o + 3], gcc[o + 4] = c0.r, c0.g, c0.b, c0.a
+                gcc[o + 5], gcc[o + 6], gcc[o + 7], gcc[o + 8] = c1.r, c1.g, c1.b, c1.a
+                glowS[i]:SetGradient("HORIZONTAL", c0, c1)
+            end
+        end
+    end
+    if pf then
+        local p1 = now_()
+        pf.tglow, p0 = pf.tglow + (p1 - p0), p1
+    end
+    -- Naesse (nur solange sie da ist oder gerade verschwindet)
+    if wetAny or lb.wetOn then
+        local wetC, wetS = lb.wetC, lb.wetS
+        local wLc, wRc, wgc, wAc = tc.wL, tc.wR, tc.wg, tc.wA
+        for i = 1, last do
+            local wt = wetS[i]
+            local yl, yr = wk[i - 1], wk[i]
+            if vtx and (wLc[i] ~= yl or wRc[i] ~= yr) then
+                wLc[i], wRc[i] = yl, yr
+                shiftV(lb, wt, yl, yr)
+            end
+            if gradOK then
+                local c0, c1 = wetC[i - 1], wetC[i]
+                local o = (i - 1) * 8
+                if wgc[o + 1] ~= c0.r or wgc[o + 2] ~= c0.g or wgc[o + 3] ~= c0.b or wgc[o + 4] ~= c0.a
+                    or wgc[o + 5] ~= c1.r or wgc[o + 6] ~= c1.g or wgc[o + 7] ~= c1.b or wgc[o + 8] ~= c1.a then
+                    wgc[o + 1], wgc[o + 2], wgc[o + 3], wgc[o + 4] = c0.r, c0.g, c0.b, c0.a
+                    wgc[o + 5], wgc[o + 6], wgc[o + 7], wgc[o + 8] = c1.r, c1.g, c1.b, c1.a
+                    wt:SetGradient("HORIZONTAL", c0, c1)
+                end
+            else
+                local wa = wetAny and P.wetAlpha * 0.5 or 0
+                if wAc[i] ~= wa then
+                    wAc[i] = wa
+                    wt:SetAlpha(wa)
+                end
+            end
+        end
+    end
+    if pf then
+        local p1 = now_()
+        pf.twet, p0 = pf.twet + (p1 - p0), p1
+    end
+    lb.wetOn = wetAny
+    -- Spiegelhoehe am Kolben (Heil-Vorschau, Diagnose)
+    local y1 = raw1 * scale
+    lb.pistonD = y1
+    -- Heil-Vorschau setzt die Oberflaeche am Fuellungsende fort (steigt/faellt mit dem Spiegel dort)
+    local gh = lb.ghost
+    if gh and gh.right and lb.vtx then
+        gh.body:SetVertexOffset(1, 0, y1)
+        gh.body:SetVertexOffset(3, 0, y1)
+        shiftV(lb, gh.line, y1, y1)
+        gh.edge:SetVertexOffset(1, 0, y1)
+        gh.edge:SetVertexOffset(3, 0, y1)
+        if gh.shine then
+            gh.shine:SetVertexOffset(1, 0, y1)
+            gh.shine:SetVertexOffset(3, 0, y1)
+        end
+    end
+    -- Tropfen: Flug, Landung am Glas im Luftspalt, Herunterrinnen, Verblassen
+    if dropsOn then
+        local g, top = P.dropG * h, -P.dropTop * h
+        for _, d in ipairs(lb.drops) do
+            if d.on then
+                local alive = true
+                if not d.stick then
+                    d.vy = d.vy - g * dt
+                    d.x = d.x + d.vx * dt
+                    d.y = d.y + d.vy * dt
+                    if d.y >= top then
+                        d.stick = true
+                        d.y = top - math.random() * 0.06 * h
+                    elseif d.vy < 0 and d.y < surfaceY(lb, d.x, len, h) then
+                        alive = false
+                    end
+                else
+                    d.y = d.y - P.dropSlide * h * dt
+                    d.a = d.a - P.dropFade * dt
+                    if d.a <= 0 or d.y <= surfaceY(lb, d.x, len, h) then alive = false end
+                end
+                if alive then
+                    d.tex:ClearAllPoints()
+                    d.tex:SetPoint("CENTER", lb.root, "TOPLEFT", d.x, d.y)
+                    d.tex:SetAlpha(d.a)
+                else
+                    d.on = false
+                    d.tex:Hide()
+                    lb.dropsOn = lb.dropsOn - 1
+                end
+            end
+        end
+    end
+    if pf then pf.tdrop = pf.tdrop + (now_() - p0) end
+end
+
+--- Referenzpfad (Stand vor der Optimierung 1.2.0, nur noch fuer /vials perf vergleich und den Notschalter /vials perf ref)
+local function stepPistonRef(lb, t)
+    local P, S, W = lb.PP, Liquid.SURFACE, ns.LiquidWave
+    local f, h, w = lb.field, lb.h or 10, lb.w or 100
+    local dt = t - (lb.pT or t)
+    lb.pT = t
+    if dt > 0.1 then dt = 0.1 elseif dt < 0 then dt = 0 end
+    -- Kammerlaenge: lesbare Breite der Fuellung, sonst Annahme (secret: nur an Compat.Num, nie verglichen)
+    local len
+    if lb.barTex then
+        local okW, fw = pcall(lb.barTex.GetWidth, lb.barTex)
+        len = okW and Compat.Num(fw) or nil
+    end
+    -- ohne Schwappen (Plaketten ausserhalb der Auswahl, SetSloshEnabled): glatte Kammer, keine Wellensimulation; nur
+    -- Kaustik laeuft weiter (Koerper und Blaeschen in Liquid.Step), die Scheiben werden einmal flach gelegt
+    if lb.waveOff then
+        lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (P.causticTile * h * 2), t * 0.017, t * 0.017 + 1 / P.causticTile)
+        if not lb.pDirty then return end
+        lb.caustic:SetAlpha(P.caustic)
+    end
+    local live = not lb.waveOff
+    if len and len >= 1 then
+        if live and lb.lenPx and dt > 0 and math.abs(len - lb.lenPx) > 0.25 then
+            -- Kolben bewegt sich: faehrt er zum Rohrbeginn (Leben sinkt), drueckt er die Fluessigkeit dort hoch
+            local amount = -(len - lb.lenPx) / dt / h * P.push * ((h / P.hRef) ^ P.thinPow > 1 and 1 or (h / P.hRef) ^ P.thinPow)
+            if amount > P.pushMax then amount = P.pushMax elseif amount < -P.pushMax then amount = -P.pushMax end
+            W.Push(f, amount)
+            lb.pDirty = true
+        end
+        lb.lenPx = len
+    else
+        len = w * P.fallbackLen
+        lb.lenPx = nil
+    end
+    local calm = (h / P.hRef) ^ P.thinPow -- duenne Roehren ruhiger
+    if calm > 1 then calm = 1 end
+    calm = calm * (lb.motion or 1)
+    -- Laengsbeschleunigung -> Randsteigung (Ruhelage wie eine Wasserwaage); fehlt Physics.ax: aus tilt/wave
+    local PH = ns.LiquidPhysics
+    local ax = PH and Compat.Num(PH.ax)
+    local axG = PH and Compat.Num(PH.axG)
+    local s
+    if axG then -- Glas-Modell: Neigung = (a/g) x Kammerlaenge in Roehrenhoehen x EIN globaler Faktor
+        s = -axG * len / h * P.glass * calm
+    elseif ax then
+        s = -ax * P.axGain * len / h * calm
+    else
+        s = (lb.tilt + lb.wave * S.waveTilt) * P.slope * len / h * calm
+    end
+    if s > P.maxSlope then s = P.maxSlope elseif s < -P.maxSlope then s = -P.maxSlope end
+    if not live then s = 0 end
+    W.SetSlope(f, s)
+    lb.dT = s
+    -- Stoesse: Zaehler der Physik, sonst Spruenge der Welle
+    local jc = PH and Compat.Num(PH.jolts)
+    if not live then
+        lb.joltSeen = jc
+    elseif jc then
+        if lb.joltSeen and jc ~= lb.joltSeen then
+            local kind = PH.joltKind
+            if type(kind) ~= "string" or not W.KICK[kind] then kind = "land" end
+            local dv = Compat.Num(PH.joltDv)
+            jolt(lb, kind, (Compat.Num(PH.joltStrength) or 0.5) * calm, len, h, (dv and dv > 0) and dv * P.glass * P.eta * calm or nil)
+        end
+        lb.joltSeen = jc
+    else
+        local aw = math.abs(lb.wave or 0)
+        if dt > 0 and (aw - (lb.lastAw or 0)) / dt > P.waveJump then jolt(lb, "land", aw * calm, len, h) end
+        lb.lastAw = aw
+    end
+    -- Treffer-Ruck: gedaempfte Feder, verschiebt die ganze Oberflaeche kurz
+    local ruckOn = lb.ruck ~= 0 or lb.ruckV ~= 0
+    if ruckOn then
+        local n = math.ceil(dt / (1 / 120))
+        local sd = n > 0 and dt / n or 0
+        for _ = 1, n do
+            lb.ruckV = lb.ruckV + (-P.ruckK * lb.ruck - P.ruckDamp * lb.ruckV) * sd
+            lb.ruck = lb.ruck + lb.ruckV * sd
+        end
+        if math.abs(lb.ruck) < P.ruckSleep * h and math.abs(lb.ruckV) < P.ruckSleep * h * 10 then lb.ruck, lb.ruckV = 0, 0 end
+    end
+    local moving = live and W.Step(f, dt)
+    -- Bewegungsmass (0..1): Kaustik, Blaeschen, Schaum
+    local shake = PH and Compat.Num(PH.shake) or 0
+    local e = math.min(1, math.sqrt(f.energy) * P.eGain + shake)
+    lb.caustic:SetAlpha(P.caustic + P.causticMove * e)
+    local ct = P.causticTile * h
+    lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (ct * 2), t * 0.017, t * 0.017 + h / ct)
+    lb.bubbles:SetAlpha((P.bubbleAlpha or Liquid.BUBBLES.alpha) * (1 + P.bubbleBoost * e))
+    return pistonTailRef(lb, t, dt, len, h, w, P, f, ruckOn, moving, e)
+end
+
+--- Kolben-Kammer, Schritt je Bild (Optimierung 1.2.0, Darstellung unveraendert zur Referenz stepPistonRef): wie die Referenz, aber
+--- die Kaustik-Textur laeuft C-seitig (lb.animOn), Konstanten (Beruhigung "calm") werden zwischengespeichert und Alpha-Werte nur
+--- gesetzt, wenn sie sich aendern. Gleiche Formeln, gleiche Werte.
+local function stepPiston(lb, t)
+    local P, S, W = lb.PP, Liquid.SURFACE, ns.LiquidWave
+    local f, h, w = lb.field, lb.h or 10, lb.w or 100
+    local dt = t - (lb.pT or t)
+    lb.pT = t
+    if dt > 0.1 then dt = 0.1 elseif dt < 0 then dt = 0 end
+    local len
+    if lb.barTex then
+        local okW, fw = pcall(lb.barTex.GetWidth, lb.barTex)
+        len = okW and Compat.Num(fw) or nil
+    end
+    if lb.waveOff then
+        if not lb.animOn then
+            lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (P.causticTile * h * 2), t * 0.017, t * 0.017 + 1 / P.causticTile)
+        end
+        if not lb.pDirty then return end
+        if lb.cauA ~= P.caustic then lb.cauA = P.caustic; lb.caustic:SetAlpha(P.caustic) end
+    end
+    local live = not lb.waveOff
+    if len and len >= 1 then
+        if live and lb.lenPx and dt > 0 and math.abs(len - lb.lenPx) > 0.25 then
+            local amount = -(len - lb.lenPx) / dt / h * P.push * ((h / P.hRef) ^ P.thinPow > 1 and 1 or (h / P.hRef) ^ P.thinPow)
+            if amount > P.pushMax then amount = P.pushMax elseif amount < -P.pushMax then amount = -P.pushMax end
+            W.Push(f, amount)
+            lb.pDirty = true
+        end
+        lb.lenPx = len
+    else
+        len = w * P.fallbackLen
+        lb.lenPx = nil
+    end
+    local calm
+    if lb.calmH == h and lb.calmM == lb.motion and lb.calmP == P then
+        calm = lb.calmV
+    else
+        calm = (h / P.hRef) ^ P.thinPow -- duenne Roehren ruhiger
+        if calm > 1 then calm = 1 end
+        calm = calm * (lb.motion or 1)
+        lb.calmH, lb.calmM, lb.calmP, lb.calmV = h, lb.motion, P, calm
+    end
+    local sh = shared
+    local PH, ax, axG, jc, shakeV
+    if sh.t == t then
+        PH, ax, axG, jc, shakeV = sh.PH, sh.ax, sh.axG, sh.jolts, sh.shake
+    else
+        PH = ns.LiquidPhysics
+        ax, axG = PH and Compat.Num(PH.ax), PH and Compat.Num(PH.axG)
+        jc, shakeV = PH and Compat.Num(PH.jolts), PH and Compat.Num(PH.shake) or 0
+    end
+    local s
+    if axG then
+        s = -axG * len / h * P.glass * calm
+    elseif ax then
+        s = -ax * P.axGain * len / h * calm
+    else
+        s = (lb.tilt + lb.wave * S.waveTilt) * P.slope * len / h * calm
+    end
+    if s > P.maxSlope then s = P.maxSlope elseif s < -P.maxSlope then s = -P.maxSlope end
+    if not live then s = 0 end
+    W.SetSlope(f, s)
+    lb.dT = s
+    if not live then
+        lb.joltSeen = jc
+    elseif jc then
+        if lb.joltSeen and jc ~= lb.joltSeen then
+            local kind = PH.joltKind
+            if type(kind) ~= "string" or not W.KICK[kind] then kind = "land" end
+            local dv = Compat.Num(PH.joltDv)
+            jolt(lb, kind, (Compat.Num(PH.joltStrength) or 0.5) * calm, len, h, (dv and dv > 0) and dv * P.glass * P.eta * calm or nil)
+        end
+        lb.joltSeen = jc
+    else
+        local aw = math.abs(lb.wave or 0)
+        if dt > 0 and (aw - (lb.lastAw or 0)) / dt > P.waveJump then jolt(lb, "land", aw * calm, len, h) end
+        lb.lastAw = aw
+    end
+    local ruckOn = lb.ruck ~= 0 or lb.ruckV ~= 0
+    if ruckOn then
+        local n = math.ceil(dt / (1 / 120))
+        local sd = n > 0 and dt / n or 0
+        for _ = 1, n do
+            lb.ruckV = lb.ruckV + (-P.ruckK * lb.ruck - P.ruckDamp * lb.ruckV) * sd
+            lb.ruck = lb.ruck + lb.ruckV * sd
+        end
+        if math.abs(lb.ruck) < P.ruckSleep * h and math.abs(lb.ruckV) < P.ruckSleep * h * 10 then lb.ruck, lb.ruckV = 0, 0 end
+    end
+    local moving = live and W.Step(f, dt)
+    local e = math.min(1, math.sqrt(f.energy) * P.eGain + shakeV)
+    local ca = P.caustic + P.causticMove * e
+    if lb.cauA ~= ca then lb.cauA = ca; lb.caustic:SetAlpha(ca) end
+    if not lb.animOn then
+        local ct = P.causticTile * h
+        lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (ct * 2), t * 0.017, t * 0.017 + h / ct)
+    end
+    local ba = (P.bubbleAlpha or Liquid.BUBBLES.alpha) * (1 + P.bubbleBoost * e)
+    if lb.bubA ~= ba then lb.bubA = ba; lb.bubbles:SetAlpha(ba) end
+    local pf = Liquid.prof
+    if pf then
+        local p0 = pf.now()
+        pistonTail(lb, t, dt, len, h, w, P, f, ruckOn, moving, e)
+        pf.tail = pf.tail + (pf.now() - p0)
+        return
+    end
+    return pistonTail(lb, t, dt, len, h, w, P, f, ruckOn, moving, e)
+end
+
 --- Darstellung waehlen: "edge" (Fluessigkeitskante) oder "piston" (Kolben-Kammer). Danach Liquid.Layout.
 function Liquid.SetStyle(lb, style)
     if not Liquid.STYLES[style] then style = "edge" end
@@ -1281,7 +1629,7 @@ function Liquid.SetStyle(lb, style)
     lb.style = style
     local piston = style == "piston"
     lb.cover:SetShown(not piston)
-    lb.surface:SetShown(not piston or lb.lite) -- Plaketten: weicher Meniskus am Fuellungsende statt Kolben
+    lb.surface:SetShown(not piston or (lb.lite and not lb.cap)) -- Plaketten: weicher Meniskus am Fuellungsende statt Kolben (Raid-Kacheln: Kolben)
     for _, t in ipairs(lb.pistonTex) do t:SetShown(piston) end
     if lb.airS then
         for i = 1, lb.PP.sliceMax do
@@ -1291,7 +1639,7 @@ function Liquid.SetStyle(lb, style)
             lb.glowS[i]:SetShown(on)
         end
     end
-    if lb.piston then lb.piston:SetShown(piston) end
+    if lb.piston then lb.piston:SetShown(piston and lb.capOn ~= false) end
     if not piston then
         for _, d in ipairs(lb.drops) do d.on = false; d.tex:Hide() end
         lb.dropsOn = 0
@@ -1299,6 +1647,9 @@ function Liquid.SetStyle(lb, style)
     setBack(lb, piston)
     if lb.tintArg then Liquid.SetTint(lb, lb.tintArg) end -- Fluessigkeits-Textur haengt von der Darstellung ab
     lb.pDirty = true
+    -- Zwischenspeicher der zuletzt gesetzten Werte (Liquid.Step) verwerfen: die andere Darstellung setzt diese Texturen selbst
+    lb.flowA, lb.flowR, lb.flow2R, lb.cauA, lb.bubA = nil, nil, nil, nil, nil
+    lb.sliceGen = (lb.sliceGen or 0) + 1 -- Scheiben-Zwischenspeicher (pistonTail) verwerfen
 end
 
 function applySlosh(lb)
@@ -1356,6 +1707,12 @@ function Liquid.SetSloshEnabled(lb, on)
         applySlosh(lb)
     end
     return true
+end
+
+--- eigener Takt dieser Roehre in s (nil/0 = jedes Bild); wie opts.stepEvery, aber zur Laufzeit und auch fuer Rahmen-Roehren
+--- (Gruppenrahmen, Optik "lite"): stepAll ueberspringt die Roehre zwischen den Takten, die Engine gleitet weiter
+function Liquid.SetStepEvery(lb, secs)
+    lb.stepEvery = (type(secs) == "number" and secs > 0) and secs or nil
 end
 
 -- Secret-Regel: v/hi koennen secret sein. Sie gehen nur als Argument an die Engine (pcall faengt nil oder Fehler ab) und
@@ -1512,6 +1869,9 @@ function Liquid.SyncFade(lb)
     local ok, a = pcall(lb.root.GetEffectiveAlpha, lb.root)
     if ok then
         a = Compat.Num(a)
+        -- unveraenderte (lesbare) Deckkraft: gleiche Faktoren wie beim letzten Mal, nichts neu zu rechnen (je Bild und Roehre)
+        if a ~= nil and lb.fadeA == a and lb.fadeF ~= nil then return end
+        lb.fadeA = a
         f, fr = Liquid.FadeFactor(a), Liquid.FadeFactor(a, 2 / 3)
     end
     if lb.fadeF == f then return end
@@ -2049,29 +2409,216 @@ local WHITE = { 1, 1, 1 }
 
 --- Kolben-Kammer: Koerper (uf-body) in voller Hoehe; Lage A driftet langsam und pendelt, Lage B gespiegelt gegenlaeufig
 --- und additiv - die Schwaden verformen sich, statt sichtbar zu scrollen. Nur lesbare Zahlen (Zeit, Groesse, Phase).
-local function stepBody(lb, t)
+-- C-seitige Animationen (Optimierung 1.2.0) ---------------------------------------------------------------------------------
+-- NUR exakt lineare Verlaeufe laufen in der Engine (TextureCoordTranslation, Schleife REPEAT, Texturen mit Wrap REPEAT):
+--   * Strömung 2 (flow2): u(t) = phase * 0.37 + 0.5 - t * bodyDrift2 - Verschiebung -1 je 1 / bodyDrift2 s (ganzzahlig = nahtlos)
+--   * Kaustik: u = t * 0.031, v = t * 0.017 - Verschiebung (31, 17) je 1000 s (ganzzahlig = nahtlos)
+-- Die Basis-Texturkoordinaten werden beim Start auf den Stand der Lua-Formel zur Treiberzeit t gesetzt, danach laeuft die Engine
+-- phasengleich weiter. Alles Sinusfoermige oder Zustandsabhaengige (Stroemung 1, Blaeschen, Oberflaeche, Alpha-Pulse, Welle)
+-- bleibt in Lua. Fehlt die API oder ist Liquid.cAnim == false (Notschalter /vials perf ref), laeuft alles in Lua wie die Referenz.
+Liquid.cAnim = true
+Liquid.refAll = false -- true: ueberall der Referenzpfad (stepRef), Notschalter
+Liquid.CAUSTIC_LOOP = { u = 31, v = 17, secs = 1000 }
+
+-- Gibt Gruppe und Animation zurueck oder nil und den Grund (Text); Objekte werden nur auf "vorhanden" geprueft - im Client duerfen
+-- Widget-Objekte userdata sein (eine Pruefung auf type == "table" liess die Animation dort nie an).
+local function short(x) return (tostring(x):gsub("[%c|]", " "):sub(1, 70)) end
+local function mkAnim(region, du, dv, secs)
+    local okG, g = pcall(region.CreateAnimationGroup, region)
+    if not okG or not g then return nil, "gruppe:" .. short(g) end
+    local okA, a = pcall(g.CreateAnimation, g, "TextureCoordTranslation")
+    if not okA or not a then return nil, "typ:" .. short(a) end
+    local okD, errD = pcall(a.SetDuration, a, secs)
+    if not okD then return nil, "dauer:" .. short(errD) end
+    local okO, errO = pcall(a.SetOffset, a, du, dv)
+    if not okO then return nil, "versatz(" .. du .. "," .. dv .. "):" .. short(errO) end
+    pcall(a.SetSmoothing, a, "NONE")
+    pcall(g.SetLooping, g, "REPEAT")
+    return g, a
+end
+
+--- Basiswerte auf den Stand der Lua-Formeln zur Zeit t setzen (die Engine verschiebt von hier aus)
+local function animBase(lb, t)
+    local P, w, h = lb.PP, lb.w or 60, lb.h or 10
+    local tw = w / (h * P.bodyTile)
+    local ub = lb.phase * 0.37 + 0.5 - t * P.bodyDrift2
+    lb.flow2:SetTexCoord(ub + tw, ub, 0.004, 0.996)
+    local ct = P.causticTile * h
+    lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + (lb.w or 100) / (ct * 2), t * 0.017, t * 0.017 + h / ct)
+end
+
+local function stopAnims(lb)
+    local a = lb.anim
+    if a then
+        for _, g in ipairs(a.list) do pcall(g.Stop, g) end
+    end
+    lb.animOn = false
+end
+
+-- Gibt es TextureCoordTranslation:SetOffset in diesem Client? Einmal an einer Wegwerf-Textur geprueft und gemerkt (kein pcall je
+-- Roehre); fehlt die Methode, bleibt alles still im Lua-Pfad (kein Fehlerzaehler, kein Neuversuch).
+local animProbe -- nil = noch nicht geprueft, true/false = Ergebnis
+function Liquid.AnimSupported()
+    if animProbe ~= nil then return animProbe end
+    animProbe = false
+    local ok = pcall(function()
+        local tex = CreateFrame("Frame"):CreateTexture()
+        local g = tex:CreateAnimationGroup()
+        local a = g and g:CreateAnimation("TextureCoordTranslation")
+        animProbe = a ~= nil and type(a.SetOffset) == "function" and type(a.SetDuration) == "function"
+    end)
+    if not ok then animProbe = false end
+    return animProbe
+end
+
+--- Animationen anlegen (einmal) und neu ansetzen; false => Lua-Pfad
+local function startAnims(lb, t)
+    if lb.animFail then return false end
+    if not Liquid.AnimSupported() then return false end
     local P = lb.PP
-    local tw = (lb.w or 60) / ((lb.h or 10) * P.bodyTile) -- Kachelbreiten ueber die Roehre (Texel bleiben unverzerrt)
+    if not (type(P.bodyDrift2) == "number" and P.bodyDrift2 > 0 and lb.flow2 and lb.caustic) then
+        lb.animFail = "werte"
+        return false
+    end
+    if not lb.anim then
+        local g2, why2 = mkAnim(lb.flow2, -1, 0, 1 / P.bodyDrift2)
+        local C = Liquid.CAUSTIC_LOOP
+        local list = { g2 }
+        local gc, whyc = mkAnim(lb.caustic, C.u, C.v, C.secs)
+        if gc then
+            list[#list + 1] = gc
+        elseif g2 then
+            -- Versatz ueber 1 hinaus nicht erlaubt: zwei Gruppen mit je genau einer Textur-Breite (u, v) und eigener Dauer (1 / Tempo);
+            -- jede Schleife ist nahtlos, die Verschiebungen addieren sich
+            local gu = mkAnim(lb.caustic, 1, 0, 1 / 0.031)
+            local gv = mkAnim(lb.caustic, 0, 1, 1 / 0.017)
+            if gu and gv then
+                list[#list + 1], list[#list + 2] = gu, gv
+                gc = true
+            end
+        end
+        if not (g2 and gc) then
+            lb.animFail = why2 or whyc or "?"
+            return false
+        end
+        lb.anim = { g2 = g2, list = list }
+    end
+    local a = lb.anim
+    for _, g in ipairs(a.list) do pcall(g.Stop, g) end
+    animBase(lb, t)
+    for _, g in ipairs(a.list) do g:Play() end
+    a.t0, a.chk = t, t + 1
+    lb.animOn, lb.aW, lb.aH = true, lb.w, lb.h
+    return true
+end
+Liquid.StartAnims, Liquid.StopAnims = startAnims, stopAnims
+
+--- Kolben der Raid-Kacheln: an/aus und Breite (Anteil der Standardbreite 0,15 x Hoehe); wirkt sofort
+function Liquid.SetCap(lb, on, scale)
+    if not lb.cap then return end
+    lb.capOn = on ~= false
+    lb.capScale = (type(scale) == "number" and scale > 0) and scale or 1
+    if lb.piston then
+        lb.piston:SetShown(lb.style == "piston" and lb.capOn)
+        lb.piston:SetSize(math.max(2, Liquid.PISTON.piston * (lb.h or 10) * lb.capScale), lb.h or 10)
+    end
+end
+
+--- aktive Roehren mit Kolben an der Fuellkante (Diagnose /vials perf geom)
+function Liquid.CapTubes()
+    local out = {}
+    for lb in pairs(tubes) do
+        if lb.cap and lb.active then out[#out + 1] = lb end
+    end
+    return out
+end
+
+--- Anzahl aktiver Roehren mit Kolben an der Fuellkante (opts.cap, Raid-Kacheln): Messbericht
+function Liquid.CapCount()
+    local n = 0
+    for lb in pairs(tubes) do
+        if lb.cap and lb.active then n = n + 1 end
+    end
+    return n
+end
+
+--- Zustand der C-Animationen aller Roehren (Diagnose, Messbericht): { on = laufend, off = Lua-Pfad, fail = { Grund = Anzahl } }
+function Liquid.AnimStats()
+    local s = { on = 0, off = 0, fail = {}, supported = Liquid.AnimSupported() }
+    for lb in pairs(tubes) do
+        if lb.animOn then
+            s.on = s.on + 1
+        else
+            s.off = s.off + 1
+            if lb.animFail then s.fail[tostring(lb.animFail)] = (s.fail[tostring(lb.animFail)] or 0) + 1 end
+        end
+    end
+    return s
+end
+
+--- Kolben-Kammer: Koerper (Referenz, unveraendert): siehe stepBody (optimiert) darunter
+local function stepBodyRef(lb, t)
+    local P = lb.PP
+    local tw = (lb.w or 60) / ((lb.h or 10) * P.bodyTile)
     local p = lb.phase * 6.28
     local ua = lb.phase + t * P.bodyDrift + P.bodySway * math.sin(t * 6.2832 / P.bodySwayT + p)
     lb.flow:SetTexCoord(ua, ua + tw, 0.004, 0.996)
     lb.flow:SetAlpha(P.bodyAlpha)
     local gh = lb.ghost
-    if gh and gh.right then gh.body:SetTexCoord(ua, ua + tw, 0.2, 0.996) end -- Heil-Vorschau stroemt mit
-    local k = P.bodyBright * (lb.bodyDim or 1) -- bodyDim: Status-Toenung (LiquidFx) dunkelt den Koerper ab
+    if gh and gh.right then gh.body:SetTexCoord(ua, ua + tw, 0.2, 0.996) end
+    local k = P.bodyBright * (lb.bodyDim or 1)
     lb.flow:SetVertexColor((lb.liqR or 1) * k, (lb.liqG or 1) * k, (lb.liqB or 1) * k)
     local ub = lb.phase * 0.37 + 0.5 - t * P.bodyDrift2
     lb.flow2:SetTexCoord(ub + tw, ub, 0.004, 0.996)
     lb.flow2:SetVertexColor(lb.liqR or 1, lb.liqG or 1, lb.liqB or 1)
     lb.flow2:SetAlpha(P.body2Alpha + P.body2Amp * math.sin(t * 6.2832 / P.body2T + p + 1.9))
 end
+
+--- Koerper (optimiert): gleiche Werte wie stepBodyRef; Konstanten (Alpha, Farben) nur bei Aenderung gesetzt, Stroemung 2 laeuft
+--- C-seitig (lb.animOn), Kachelbreite zwischengespeichert
+local function stepBody(lb, t)
+    local P = lb.PP
+    local w, h = lb.w, lb.h
+    local tw = lb.bodyTw
+    if tw == nil or lb.bodyTwW ~= w or lb.bodyTwH ~= h then
+        tw = (w or 60) / ((h or 10) * P.bodyTile)
+        lb.bodyTw, lb.bodyTwW, lb.bodyTwH = tw, w, h
+    end
+    local p = lb.phase * 6.28
+    local ua = lb.phase + t * P.bodyDrift + P.bodySway * math.sin(t * 6.2832 / P.bodySwayT + p)
+    lb.flow:SetTexCoord(ua, ua + tw, 0.004, 0.996)
+    if lb.flowA ~= P.bodyAlpha then
+        lb.flowA = P.bodyAlpha
+        lb.flow:SetAlpha(P.bodyAlpha)
+    end
+    local gh = lb.ghost
+    if gh and gh.right then gh.body:SetTexCoord(ua, ua + tw, 0.2, 0.996) end
+    local k = P.bodyBright * (lb.bodyDim or 1)
+    local r, g, b = (lb.liqR or 1) * k, (lb.liqG or 1) * k, (lb.liqB or 1) * k
+    if lb.flowR ~= r or lb.flowG ~= g or lb.flowB ~= b then
+        lb.flowR, lb.flowG, lb.flowB = r, g, b
+        lb.flow:SetVertexColor(r, g, b)
+    end
+    if not lb.animOn then
+        local ub = lb.phase * 0.37 + 0.5 - t * P.bodyDrift2
+        lb.flow2:SetTexCoord(ub + tw, ub, 0.004, 0.996)
+    end
+    r, g, b = lb.liqR or 1, lb.liqG or 1, lb.liqB or 1
+    if lb.flow2R ~= r or lb.flow2G ~= g or lb.flow2B ~= b then
+        lb.flow2R, lb.flow2G, lb.flow2B = r, g, b
+        lb.flow2:SetVertexColor(r, g, b)
+    end
+    lb.flow2:SetAlpha(P.body2Alpha + P.body2Amp * math.sin(t * 6.2832 / P.body2T + p + 1.9))
+end
+
 --- Animationsschritt einer Roehre zum Zeitpunkt t (lesbare Zahlen): Fluessigkeit, Blaeschen, Oberflaeche, Spur-Blende.
-function Liquid.Step(lb, t)
+--- Referenzpfad von Liquid.Step (Stand vor der Optimierung 1.2.0)
+local function stepRef(lb, t)
     Liquid.SyncFade(lb)
     local piston = lb.style == "piston"
     if lb.segs then stepSegments(lb, t) end
     if piston then
-        stepBody(lb, t)
+        stepBodyRef(lb, t)
     else
         local la, lb2 = Style.FlowState(t, lb.phase, fsA, fsB)
         local c = lb.tint or WHITE
@@ -2091,7 +2638,7 @@ function Liquid.Step(lb, t)
     local a = math.min(1, S.alphaBase + S.alphaAmp * math.sin(t * S.rate + lb.phase * 6.28)
         + S.foam * math.abs(lb.wave or 0))
     if piston then
-        stepPiston(lb, t)
+        stepPistonRef(lb, t)
         if lb.brkT then stepBreak(lb, now()) end
         if lb.lite then lb.surface:SetAlpha(math.min(1, a * lb.PP.rimAlpha / S.alphaBase * 0.5)) end
     else
@@ -2114,6 +2661,110 @@ function Liquid.Step(lb, t)
     return busy
 end
 
+do -- lokale Kurzformen nur fuer Liquid.Step (laeuft je Roehre und Bild)
+    local sin, min, abs, pi = math.sin, math.min, math.abs, math.pi
+    function Liquid.Step(lb, t)
+        if Liquid.refAll or lb.useRef then -- Referenzpfad (Vergleichsmodus, Notschalter): alles in Lua wie vor 1.2.0
+            if lb.animOn then stopAnims(lb) end
+            return stepRef(lb, t)
+        end
+        -- Messung (Perf.lua, /vials perf): Liquid.prof = { now, fade, body, bubbles, piston, tail, reflex, fx, trail, n } summiert die
+        -- Zeit der Teilbloecke; ohne Messung nur ein Vergleich auf nil je Block
+        local pf = Liquid.prof
+        local now_ = pf and pf.now
+        local p0 = now_ and now_()
+        Liquid.SyncFade(lb)
+        if lb.style == "piston" and Liquid.cAnim ~= false and not lb.animFail and animProbe ~= false then
+            if not lb.animOn or lb.aW ~= lb.w or lb.aH ~= lb.h then
+                startAnims(lb, t)
+            elseif t >= lb.anim.chk then
+                lb.anim.chk = t + 1
+                if not lb.anim.g2:IsPlaying() then startAnims(lb, t) end -- Engine hat die Gruppe angehalten: phasengleich neu ansetzen
+            end
+        elseif lb.animOn then
+            stopAnims(lb) -- Kante statt Kolben oder Notschalter: zurueck zu Lua
+        end
+        if pf then
+            local p1 = now_()
+            pf.fade, p0 = pf.fade + (p1 - p0), p1
+        end
+        local piston = lb.style == "piston"
+        if lb.segs then stepSegments(lb, t) end
+        if piston then
+            stepBody(lb, t)
+        else
+            local la, lb2 = Style.FlowState(t, lb.phase, fsA, fsB)
+            local c = lb.tint or WHITE
+            local su = lb.sloshU or 0 -- Schwappen: die Fluessigkeit wird mitgeschoben (dieselben Setter, keine zusaetzlichen)
+            lb.flow:SetTexCoord(la.u0 + su, la.u1 + su, la.v0, la.v1)
+            lb.flow:SetAlpha(la.alpha)
+            lb.flow:SetVertexColor(c[1] * la.bright, c[2] * la.bright, c[3] * la.bright)
+            lb.flow2:SetTexCoord(lb2.u0 + su * 0.6, lb2.u1 + su * 0.6, lb2.v0, lb2.v1)
+            lb.flow2:SetAlpha(lb2.alpha)
+        end
+        if pf then
+            local p1 = now_()
+            pf.body, p0 = pf.body + (p1 - p0), p1
+        end
+        local B = Liquid.BUBBLES
+        local w, h = lb.w, lb.h
+        local tile = lb.bubTile
+        if tile == nil or lb.bubW ~= w or lb.bubH ~= h then
+            tile = (w or 60) * B.vSpan / math.max(1, (h or 10) * B.aspect) -- Texel quadratisch
+            lb.bubTile, lb.bubW, lb.bubH = tile, w, h
+        end
+        local ph = lb.phase
+        local wave = lb.wave or 0
+        local v0 = (t * B.speed + ph) % 1
+        local S = Liquid.SURFACE
+        local u0 = B.sway * sin(t * 2 * pi / B.swayPeriod + ph * 6.28) + wave * S.bubbleShift
+        lb.bubbles:SetTexCoord(u0, u0 + tile, v0, v0 + B.vSpan)
+        local a = min(1, S.alphaBase + S.alphaAmp * sin(t * S.rate + ph * 6.28) + S.foam * abs(wave))
+        if pf then
+            local p1 = now_()
+            pf.bubbles, p0 = pf.bubbles + (p1 - p0), p1
+        end
+        if piston then
+            stepPiston(lb, t)
+            if lb.brkT then stepBreak(lb, now()) end
+            if lb.lite then lb.surface:SetAlpha(min(1, a * lb.PP.rimAlpha / S.alphaBase * 0.5)) end
+        else
+            lb.surface:SetAlpha(a)
+        end
+        if pf then
+            local p1 = now_()
+            pf.piston, p0 = pf.piston + (p1 - p0), p1
+        end
+        if lb.refl then stepReflex(lb, t) end
+        if pf then
+            local p1 = now_()
+            pf.reflex, p0 = pf.reflex + (p1 - p0), p1
+        end
+        if lb.fx and lb.fx.busy then ns.LiquidFx.Step(lb) end
+        if pf then
+            local p1 = now_()
+            pf.fx, p0 = pf.fx + (p1 - p0), p1
+        end
+        -- Spur: nach dem Nachziehen hold s halten, dann fade s ausblenden
+        local busy = true
+        if lb.trailOn and lb.trailAt then
+            local T = Liquid.TRAIL
+            local age = now() - lb.trailAt - T.hold
+            if age >= T.fade then
+                setTrailAlpha(lb, 0)
+                lb.trailAt = nil
+            elseif age > 0 then
+                setTrailAlpha(lb, T.alpha * (1 - age / T.fade))
+            end
+        end
+        if pf then
+            pf.trail = pf.trail + (now_() - p0)
+            pf.n = pf.n + 1
+        end
+        return busy
+    end
+end
+
 -- Kosten der Plaketten-Roehren (opts.lite) je Bild in ms (debugprofilestop; fehlt es: keine Messung). n = sichtbare,
 -- stepped = in diesem Bild gerechnete, slosh = davon schwappende; avg gleitend (EMA), max seit ResetLiteStats.
 local liteStats = { n = 0, stepped = 0, slosh = 0, moved = 0, movedAt = nil, last = 0, avg = 0, max = 0, frames = 0,
@@ -2131,8 +2782,37 @@ function Liquid.ResetLiteStats()
     liteStats.last, liteStats.avg, liteStats.max, liteStats.frames = 0, 0, 0, 0
 end
 
+-- Kosten je Roehren-Gruppe (Stufe 3, Leistungszaehler der Compact-Rahmen): Roehren mit Liquid.SetStatKey(lb, key) werden je Bild
+-- gemessen wie die Plaketten-Roehren (debugprofilestop). n = sichtbare, stepped = in diesem Bild gerechnete, avg gleitend (EMA).
+local groupStats, groupAcc = {}, {}
+
+--- Roehre einer Messgruppe zuordnen (key = Text, nil = keine Messung)
+function Liquid.SetStatKey(lb, key) lb.statKey = type(key) == "string" and key or nil end
+
+--- Kennzahlen einer Messgruppe (Kopie; fehlt sie: Nullen)
+function Liquid.GroupStats(key)
+    local s = groupStats[key]
+    local out = { n = 0, stepped = 0, last = 0, avg = 0, max = 0, frames = 0, measured = false }
+    if s then for k, v in pairs(s) do out[k] = v end end
+    return out
+end
+
+function Liquid.ResetGroupStats(key)
+    if key then groupStats[key] = nil else groupStats = {} end
+end
+
+-- Animationstakt (Option animEvery der Rahmengruppen): jede Roehre rechnet nur jedes n-te Treiberbild (n = 1..3), die Roehren sind in
+-- Buckets gleichmaessig auf die Bilder verteilt; die Zeitbasis bleibt die echte Zeit (t), es wird nur seltener gezeichnet.
+local frameNo = 0
+--- n = 1 (jedes Bild, Standard) | 2 | 3; bucket = Verteilung (ganze Zahl, z. B. laufende Nummer der Kachel)
+function Liquid.SetFrameEvery(lb, n, bucket)
+    lb.frameEvery = (n == 2 or n == 3) and n or nil
+    lb.bucket = type(bucket) == "number" and bucket or 0
+end
+
 local visibleTubes = {}
 local function stepAll(t)
+    frameNo = frameNo + 1
     local busy = false
     local n = 0
     for lb in pairs(tubes) do
@@ -2150,6 +2830,7 @@ local function stepAll(t)
     if n > 0 and P and P.Step then
         local ok, c, ti, wa = pcall(P.Step, t)
         if ok and c then changed, tilt, wave = true, ti, wa end
+        Liquid.FrameShared(t) -- Physik-Werte dieses Bildes einmal lesen, alle Roehren teilen sie
     elseif P and P.Idle then
         pcall(P.Idle) -- keine Roehre sichtbar: Physik ruht mit frischem Zustand
     end
@@ -2158,16 +2839,33 @@ local function stepAll(t)
     for i = 1, n do
         local lb = visibleTubes[i]
         visibleTubes[i] = nil
-        local t0 = (lb.lite and prof) and prof() or nil
+        local sk = lb.statKey
+        local t0 = ((lb.lite or sk) and prof) and prof() or nil
         if changed and lb.sloshOn ~= false then pcall(Liquid.SetSlosh, lb, tilt, wave) end
-        -- eigener Takt (Plaketten): dazwischen kein Schritt, die Roehre zaehlt aber als laufend (Treiber bleibt wach)
-        if lb.stepEvery and lb.lastStep and t - lb.lastStep < lb.stepEvery and t >= lb.lastStep then
+        -- eigener Takt (Plaketten) bzw. Animationstakt (jedes n-te Bild): dazwischen kein Schritt, die Roehre zaehlt aber als laufend
+        -- (Treiber bleibt wach)
+        local fe = lb.frameEvery
+        if (fe and (frameNo + lb.bucket) % fe ~= 0)
+            or (lb.stepEvery and lb.lastStep and t - lb.lastStep < lb.stepEvery and t >= lb.lastStep) then
             busy = true
         else
-            lb.lastStep = t
+            -- erster Schritt mit eigenem Takt: um die Phase der Roehre versetzt, damit viele Roehren (Schlachtzug) nicht im selben
+            -- Bild rechnen
+            if lb.stepEvery and not lb.lastStep then lb.lastStep = t - (lb.phase or 0) * lb.stepEvery else lb.lastStep = t end
             local ok = pcall(Liquid.Step, lb, t)
             if ok then busy = true end
             if lb.lite then liteStepped = liteStepped + 1 end
+            if sk then
+                local a = groupAcc[sk] or { n = 0, stepped = 0, ms = 0 }
+                groupAcc[sk] = a
+                a.stepped = a.stepped + 1
+            end
+        end
+        if sk then
+            local a = groupAcc[sk] or { n = 0, stepped = 0, ms = 0 }
+            groupAcc[sk] = a
+            a.n = a.n + 1
+            if t0 then a.ms = a.ms + (prof() - t0) end
         end
         if lb.lite then
             liteN = liteN + 1
@@ -2179,6 +2877,21 @@ local function stepAll(t)
             end
             if t0 then liteMs = liteMs + (prof() - t0) end
         end
+    end
+    for _, s in pairs(groupStats) do s.n, s.stepped = 0, 0 end -- Gruppe ohne sichtbare Roehre: zaehlt 0
+    for key, a in pairs(groupAcc) do
+        local s = groupStats[key] or { n = 0, stepped = 0, last = 0, avg = 0, max = 0, frames = 0, measured = false }
+        groupStats[key] = s
+        s.n, s.stepped = a.n, a.stepped
+        if a.n > 0 and prof then
+            s.measured = true
+            s.frames = s.frames + 1
+            s.last = a.ms
+            local k = s.frames == 1 and 1 or Liquid.LITE_EMA
+            s.avg = s.avg + (a.ms - s.avg) * k
+            if a.ms > s.max then s.max = a.ms end
+        end
+        groupAcc[key] = nil
     end
     liteStats.n, liteStats.stepped, liteStats.slosh, liteStats.moved = liteN, liteStepped, liteSlosh, liteMoved
     liteStats.now = t

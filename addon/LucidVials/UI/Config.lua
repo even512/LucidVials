@@ -37,6 +37,7 @@ Config.pages, Config.pageOrder = {}, {}
 -- Alte und deutsche Bezeichnungen fuer /vials config <reiter> und Config.Open
 Config.TAB_ALIASES = {
     frames = "general", rahmen = "general", allgemein = "general",
+    gruppe = "group", party = "group", raid = "group", schlachtzug = "group", ["gruppe&raid"] = "group", ["party&raid"] = "group",
     fluessigkeit = "liquid", ["flüssigkeit"] = "liquid",
     texte = "text", zahlen = "text", ["texte&zahlen"] = "text",
     schrift = "font", vorschau = "general", test = "general", tests = "general", ["vorschau&tests"] = "general", -- Reiter entfallen

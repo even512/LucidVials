@@ -1,4 +1,5 @@
--- Reiter "Fluessigkeit" (Delta Ausbau 1.1.0, E2): Darstellung, Gleiten, Schadensspur, Effekte, Debuff-Toenung und Schwappen.
+-- Reiter "Fluessigkeit" (Delta Ausbau 1.1.0, E2): Darstellung, Gleiten, Schadensspur, Effekte, Debuff-Toenung und Schwappen;
+-- seit 1.2.0 unten der Schalter "Mana in Gestalt zeigen" (AltMana.lua, gilt fuer den Spielerrahmen).
 -- Oben der Rahmen-Waehler: die Darstellung gilt fuer alle Rahmen oder je Rahmen einzeln (Eigenwert, sonst erbt der Rahmen
 -- "fuer alle" - dann sind die Regler grau und zeigen den geerbten Wert). Schwappen ist eine gemeinsame Physik: bei einem
 -- Einzelrahmen sind Haken und Regler grau mit Hinweis. Alle Werte gehen ueber Skin.Set (sofort wirksam, kein /reload).
@@ -34,9 +35,9 @@ end
 Config.RegisterPage("liquid", {
     label = "UI_TAB_LIQUID",
     order = 20,
-    height = 382,
+    height = 600,
     build = function(page)
-        page.scope = W.FrameScope(page, "liquid", function() Config.Refresh() end)
+        page.scope = W.FrameScope(page, "liquid", function() Config.Refresh() end, { frames = W.SCOPE_FRAMES_LIQUID })
 
         local h1 = W.Header(page, L.UI_FRAMES_HEAD_LIQUID, 740)
         h1:SetPoint("TOPLEFT", 0, -66)
@@ -67,24 +68,70 @@ Config.RegisterPage("liquid", {
             function(v) setGlobal(page, "regenSeconds", v) end)
         page.healStrength = W.SliderAt(page, L.UI_LIQUID_HEAL_STRENGTH, L.UI_LIQUID_HEAL_STRENGTH_TIP, 4, -148, 50, 200, 10,
             pctFmt, function(v) setGlobal(page, "healStrength", v / 100) end)
+        -- 5-Sekunden-Regel (1.2.0, ebenfalls fuer alle): nur bei Manakosten, Darstellung Ring/Toenung/beides, Toenungs-Stil, Glanz.
+        -- Stil und Glanz gelten nur mit "Countdown bis zur Regeneration" (Hauptschalter der Anzeige)
+        page.regenCostOnly = W.CheckAt(page, L.UI_LIQUID_COSTONLY, L.UI_LIQUID_COSTONLY_TIP, 394, -200,
+            function(v) setGlobal(page, "regenCostOnly", v) end)
+        page.regenGleam = W.CheckAt(page, L.UI_LIQUID_GLEAM, L.UI_LIQUID_GLEAM_TIP, 570, -200,
+            function(v) setGlobal(page, "regenGleam", v) end)
+        page.regenRing = W.CheckAt(page, L.UI_LIQUID_RING, L.UI_LIQUID_RING_TIP, 4, -200,
+            function(v) setGlobal(page, "regenRing", v) end)
+        page.regenTint = W.CheckAt(page, L.UI_LIQUID_TINT, L.UI_LIQUID_TINT_TIP, 110, -200,
+            function(v) setGlobal(page, "regenTint", v) end)
+        page.regenGlow = W.CheckAt(page, L.UI_LIQUID_GLOW, L.UI_LIQUID_GLOW_TIP, 250, -200,
+            function(v) setGlobal(page, "regenGlow", v) end)
+        W.Label(page, L.UI_LIQUID_TINTMODE, 4, -232)
+        page.regenTintMode = W.Dropdown(page, 170, function(v) setGlobal(page, "regenTintMode", v) end)
+        page.regenTintMode:SetPoint("TOPLEFT", 200, -228)
+        page.regenTintMode:SetOptions({
+            { value = "fade", text = L.UI_LIQUID_TINT_FADE },
+            { value = "sweep", text = L.UI_LIQUID_TINT_SWEEP },
+        })
+        W.Tooltip(page.regenTintMode, function() return L.UI_LIQUID_TINTMODE, L.UI_LIQUID_TINTMODE_TIP end)
 
         local h2 = W.Header(page, L.UI_LIQUID_HEAD_SLOSH, 740)
-        h2:SetPoint("TOPLEFT", 0, -214)
-        page.sloshNote = W.Note(page, 4, -238, 736, "GameFontNormalSmall", C.warn)
-        page.slosh = W.CheckAt(page, L.UI_FRAMES_SLOSH, L.UI_FRAMES_SLOSH_TIP, 0, -264,
+        h2:SetPoint("TOPLEFT", 0, -270)
+        page.sloshNote = W.Note(page, 4, -294, 736, "GameFontNormalSmall", C.warn)
+        page.slosh = W.CheckAt(page, L.UI_FRAMES_SLOSH, L.UI_FRAMES_SLOSH_TIP, 0, -320,
             function(v) setGlobal(page, "slosh", v) end)
-        page.strength = W.SliderAt(page, L.UI_FRAMES_STRENGTH, L.UI_FRAMES_STRENGTH_TIP, 4, -294, 0, 100, 5, pctFmt,
+        page.strength = W.SliderAt(page, L.UI_FRAMES_STRENGTH, L.UI_FRAMES_STRENGTH_TIP, 4, -350, 0, 100, 5, pctFmt,
             function(v) setGlobal(page, "sloshStrength", v / 100) end)
-        page.damping = W.SliderAt(page, L.UI_FRAMES_DAMPING, L.UI_FRAMES_DAMPING_TIP, 394, -294, 0, 100, 5, pctFmt,
+        page.damping = W.SliderAt(page, L.UI_FRAMES_DAMPING, L.UI_FRAMES_DAMPING_TIP, 394, -350, 0, 100, 5, pctFmt,
             function(v) setGlobal(page, "sloshDamping", v / 100) end)
 
-        page.status = W.Note(page, 4, -352, 736, "GameFontNormalSmall", C.muted)
+        -- Mana in Gestalt (AltMana.lua): eigene Roehre des Spielers, Feld unitframes.altMana gilt immer "fuer alle"
+        local h3 = W.Header(page, L.UI_LIQUID_HEAD_ALTMANA, 740)
+        h3:SetPoint("TOPLEFT", 0, -398)
+        page.altMana = W.CheckAt(page, L.UI_LIQUID_ALTMANA, L.UI_LIQUID_ALTMANA_TIP, 0, -424,
+            function(v) report(page, Skin.Set("altMana", v)) end)
+
+        -- Kampf-Schimmer (Combat.lua): Feld unitframes.combatGlow gilt immer "fuer alle"
+        local h4 = W.Header(page, L.UI_LIQUID_HEAD_COMBAT, 740)
+        h4:SetPoint("TOPLEFT", 0, -458)
+        page.combatGlow = W.CheckAt(page, L.UI_LIQUID_COMBAT, L.UI_LIQUID_COMBAT_TIP, 0, -484,
+            function(v) report(page, Skin.Set("combatGlow", v)) end)
+
+        -- Lebensfarbe der Roehren (1.2.0): je Rahmen (Rahmen-Waehler oben); Spieler nur Standard/Klassenfarbe, Ziel/Ziel des Ziels und
+        -- "fuer alle" zusaetzlich Klassenfarbe mit NPC nach Reaktion
+        local h5 = W.Header(page, L.UI_LIQUID_HEAD_HCOLOR, 740)
+        h5:SetPoint("TOPLEFT", 0, -522)
+        W.Label(page, L.UI_LIQUID_HCOLOR, 4, -554)
+        page.healthColor = W.Dropdown(page, 330, function(v) setLiquid(page, "healthColor", v) end)
+        page.healthColor:SetPoint("TOPLEFT", 200, -550)
+        W.Tooltip(page.healthColor, function() return L.UI_LIQUID_HCOLOR, L.UI_LIQUID_HCOLOR_TIP end)
+
+        page.status = W.Note(page, 4, -590, 736, "GameFontNormalSmall", C.muted)
 
         -- Standardwerte aus den Schema-Defaults (je Rahmen starten Eigenwerte mit denselben Werten; Schwappen gilt global)
         page.style:SetDefault("liquid.style")
-        for _, key in ipairs({ "smooth", "trail", "fx", "debuffs", "slosh", "regenPulse", "regenCountdown", "regenSeconds" }) do
+        page.altMana:SetDefault("altMana")
+        page.combatGlow:SetDefault("combatGlow")
+        for _, key in ipairs({ "smooth", "trail", "fx", "debuffs", "slosh", "regenPulse", "regenCountdown", "regenSeconds", "regenCostOnly", "regenGleam", "regenRing", "regenTint",
+            "regenGlow" }) do
             page[key]:SetDefault("liquid." .. key)
         end
+        page.regenTintMode:SetDefault("liquid.regenTintMode")
+        page.healthColor:SetDefault("liquid.healthColor")
         page.strength:SetDefault("liquid.sloshStrength", pct100)
         page.damping:SetDefault("liquid.sloshDamping", pct100)
         page.healStrength:SetDefault("liquid.healStrength", pct100)
@@ -102,6 +149,15 @@ Config.RegisterPage("liquid", {
         page.debuffs:SetValue(liquid.debuffs)
         for _, key in ipairs({ "smooth", "trail", "fx", "debuffs" }) do page[key]:SetActive(mine) end
         page.style:SetActive(mine)
+        -- Lebensfarbe: der Spieler-Rahmen kennt keine NPC-Reaktion (er ist immer ein Spieler)
+        local opts = { { value = "default", text = L.UI_LIQUID_HCOLOR_DEFAULT }, { value = "class", text = L.UI_LIQUID_HCOLOR_CLASS } }
+        if frame ~= "player" then opts[#opts + 1] = { value = "classnpc", text = L.UI_LIQUID_HCOLOR_CLASSNPC } end
+        if page.hcolorFrame ~= (frame or "") then
+            page.hcolorFrame = frame or ""
+            page.healthColor:SetOptions(opts)
+        end
+        page.healthColor:SetValue(liquid.healthColor)
+        page.healthColor:SetActive(mine)
 
         -- Schwappen: immer der globale Wert; nur bei "fuer alle" bedienbar
         local g = Skin.GetConfig().liquid
@@ -110,6 +166,17 @@ Config.RegisterPage("liquid", {
         page.regenCountdown:SetValue(g.regenCountdown)
         page.regenSeconds:SetValue(g.regenSeconds)
         page.regenSeconds:SetActive(g.regenCountdown == true)
+        page.regenCostOnly:SetValue(g.regenCostOnly)
+        page.regenGleam:SetValue(g.regenGleam)
+        page.regenRing:SetValue(g.regenRing)
+        page.regenTint:SetValue(g.regenTint)
+        page.regenGlow:SetValue(g.regenGlow)
+        page.regenTintMode:SetValue(g.regenTintMode)
+        local master = g.regenCountdown == true
+        local layers = master and (g.regenTint or g.regenGlow)
+        for _, key in ipairs({ "regenRing", "regenTint", "regenGlow" }) do page[key]:SetActive(master) end
+        page.regenTintMode:SetActive(layers == true)
+        page.regenGleam:SetActive(layers == true)
         page.healStrength:SetValue(pct100(g.healStrength))
         page.slosh:SetValue(g.slosh)
         page.strength:SetValue(pct100(g.sloshStrength))
@@ -118,5 +185,7 @@ Config.RegisterPage("liquid", {
         page.strength:SetActive(all and g.slosh)
         page.damping:SetActive(all and g.slosh)
         page.sloshNote:SetText(all and "" or L.UI_LIQUID_SLOSH_GLOBAL)
+        page.combatGlow:SetValue(Skin.GetConfig().combatGlow == true)
+        page.altMana:SetValue(Skin.GetConfig().altMana ~= false) -- nur Spieler, unabhaengig vom Rahmen-Waehler bedienbar
     end,
 })

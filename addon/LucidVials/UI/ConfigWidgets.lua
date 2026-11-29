@@ -1022,8 +1022,11 @@ function W.ScrollPage(parent, contentWidth, contentHeight)
 end
 
 -- Rahmen-Waehler (Vertrag V2) ------------------------------------------------------------------------------------
-local SCOPE_FRAMES = { "player", "target", "tot" }
-local SCOPE_TEXT = { player = "UI_SCOPE_PLAYER", target = "UI_SCOPE_TARGET", tot = "UI_SCOPE_TOT" }
+local SCOPE_FRAMES = { "player", "target", "tot", "party" } -- party: alle klassischen Gruppenrahmen (1.2.0, Party.lua)
+-- raid: alle Compact-Rahmen (Gruppe im Schlachtzugstil + Schlachtzug, Raid.lua); nur ueber opts.frames (Reiter Fluessigkeit)
+local SCOPE_TEXT = { player = "UI_SCOPE_PLAYER", target = "UI_SCOPE_TARGET", tot = "UI_SCOPE_TOT", party = "UI_SCOPE_PARTY",
+    raid = "UI_SCOPE_RAID" }
+W.SCOPE_FRAMES_LIQUID = { "player", "target", "tot", "party", "raid" }
 W.scopeChoice = {} -- Bereich -> Rahmen-Id der Wahl (nur diese Sitzung; fehlt = "Fuer alle Rahmen")
 
 --- Rahmen-Waehler oben auf einer Seite (Hoehe 56, Inhalt der Seite beginnt darunter).

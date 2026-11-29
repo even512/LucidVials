@@ -14,18 +14,21 @@ local Tab = {}
 Config.Portrait = Tab
 
 Tab.AREA = "portrait"
-Tab.FRAMES = { "player", "target" } -- das Ziel des Ziels bleibt immer statisch
+Tab.FRAMES = { "player", "target", "party" } -- das Ziel des Ziels bleibt immer statisch; Gruppe ohne Modell-Stile (Gemaelde)
 Tab.LABEL = { static = "PORTRAIT_STYLE_STATIC", painting = "PORTRAIT_STYLE_PAINTING", submerged = "PORTRAIT_STYLE_SUBMERGED",
-    model = "PORTRAIT_STYLE_MODEL", modelplain = "PORTRAIT_STYLE_MODELPLAIN" }
+    model = "PORTRAIT_STYLE_MODEL", modelplain = "PORTRAIT_STYLE_MODELPLAIN", classicon = "PORTRAIT_STYLE_CLASSICON" }
 Tab.DESC = { static = "UI_PORTRAIT_DESC_STATIC", painting = "UI_PORTRAIT_DESC_PAINTING", submerged = "UI_PORTRAIT_DESC_SUBMERGED",
-    model = "UI_PORTRAIT_DESC_MODEL", modelplain = "UI_PORTRAIT_DESC_MODELPLAIN" }
+    model = "UI_PORTRAIT_DESC_MODEL", modelplain = "UI_PORTRAIT_DESC_MODELPLAIN", classicon = "UI_PORTRAIT_DESC_CLASSICON" }
 
 local function pctFmt(v) return ("%d %%"):format(v) end
 
 -- Blickrichtung: Auswahlwerte <-> portrait.mirror
 Tab.FACING = { { value = "normal", label = "UI_PORTRAIT_FACING_NORMAL", mirror = false },
-    { value = "mirrored", label = "UI_PORTRAIT_FACING_MIRRORED", mirror = true } }
-local function facingValue(mirror) return mirror == true and "mirrored" or "normal" end
+    { value = "mirrored", label = "UI_PORTRAIT_FACING_MIRRORED", mirror = true },
+    { value = "autoRight", label = "UI_PORTRAIT_FACING_AUTO_RIGHT", mirror = "right" },
+    { value = "autoLeft", label = "UI_PORTRAIT_FACING_AUTO_LEFT", mirror = "left" } }
+local FACING_OF = { [true] = "mirrored", right = "autoRight", left = "autoLeft" }
+local function facingValue(mirror) return FACING_OF[mirror] or "normal" end
 Tab.FacingValue = facingValue
 
 local function setStatus(page, text, c)
@@ -71,7 +74,7 @@ local function signature(options)
 end
 
 --- Modell gewaehlt, aber gerade im Rueckfall (z. B. fremde Einheit in einer Instanz): Zusatzzeile mit den betroffenen Rahmen
-local FRAME_LABEL = { player = "UI_FRAMES_PLAYER", target = "UI_FRAMES_TARGET" }
+local FRAME_LABEL = { player = "UI_FRAMES_PLAYER", target = "UI_FRAMES_TARGET", party = "UI_SCOPE_PARTY" }
 local FALLBACK_NOTE = { model = "UI_PORTRAIT_MODEL_FALLBACK", modelplain = "UI_PORTRAIT_MODELPLAIN_FALLBACK" }
 
 --- Rueckfall: "model" laeuft dann als Gemaelde, "modelplain" zeigt im eigenen Rahmen das statische Bild (Zustand still)
@@ -116,9 +119,12 @@ Config.RegisterPage("portrait", {
         local fopts = {}
         for _, o in ipairs(Tab.FACING) do fopts[#fopts + 1] = { value = o.value, text = L[o.label] } end
         page.facing = {}
-        for i, id in ipairs(Tab.FRAMES) do
-            local field = Portrait.MIRROR_FIELD[id]
-            local x = 300 + (i - 1) * 200
+        local n = 0
+        for _, id in ipairs(Tab.FRAMES) do
+          local field = Portrait.MIRROR_FIELD[id]
+          if field then -- Blickrichtung gibt es nur fuer Spieler und Ziel (nicht fuer die Gruppe)
+            n = n + 1
+            local x = 300 + (n - 1) * 200
             local flbl = W.Text(page, "GameFontNormalSmall", C.muted)
             flbl:SetPoint("TOPLEFT", x, -92)
             flbl:SetText(L.UI_PORTRAIT_FACING .. ": " .. L[FRAME_LABEL_KEY[id]])
@@ -132,6 +138,7 @@ Config.RegisterPage("portrait", {
             dd:SetDefault(function() return facingValue(W.DefaultValue("portrait." .. field)) end)
             W.Tooltip(dd, function() return L.UI_PORTRAIT_FACING, L.UI_PORTRAIT_FACING_TIP end)
             page.facing[id] = dd
+          end
         end
         page.desc = W.Text(page, "GameFontHighlightSmall", C.text)
         page.desc:SetPoint("TOPLEFT", 4, -140)

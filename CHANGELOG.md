@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+- Party and raid frames: Blizzard's party and raid frames get Lucid Vials liquid tubes, with role crest, level gem and auras set in the frame. Raid frames are off by default; turn them on in the new "Party & Raid" tab.
+- New "Party & Raid" tab with look (full, lite, static), role crest size, piston at the fill edge, animation rate and test buttons for party and raid.
+- New "Animation rate" option per frame group: draw every frame, every 2nd or every 3rd frame to save performance in large raids.
+- Health tube colour for player, target and target of target: default green, class colour, or class colour with NPCs by reaction.
+- Names in party and raid frames: font, size, outline, shadow, colour, alignment and maximum length on the Font tab.
+- Druids get a mana tube while in forms; Retail shows the alternate power bar as a tube.
+- New portrait style "Class icon".
+- Five-second rule: the countdown now only appears after spells that cost mana, with new styles (ring, tint, fill from the left, rays); rays light up when regeneration starts, and nothing shows at full mana. All styles can be tried in the preview.
+- The dead text on frames is hidden behind the tube, a subtle shimmer marks combat, and portraits face the right way automatically.
+- New commands: /vials perf raid to measure raid frame cost, /vials test party and /vials test raid.
+
 ## 1.1.4
 
 - Target buffs and debuffs now wrap into further rows like Blizzard's, instead of stopping after one row.

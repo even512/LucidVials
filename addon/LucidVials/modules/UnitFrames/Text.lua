@@ -98,7 +98,9 @@ for _, k in ipairs(Text.COLOR_KEYS) do COLOR_SET[k] = true end
 function Text.Defaults()
     return { health = { format = "blizzard", display = "glass", color = "light", place = "blizzard" },
         power = { format = "blizzard", display = "glass", color = "light", place = "blizzard" },
-        xp = { curmax = false, percent = false, remaining = false, rested = false } }
+        xp = { curmax = false, percent = false, remaining = false, rested = false },
+        deadText = false,
+        totNumbers = true } -- Zahlen am Ziel des Ziels (Standard an = wie bisher); nur "fuer alle" -- Blizzards "Tot"-Text zeigen (Standard aus: leere Roehre und graues Portrait genuegen); nur "fuer alle"
 end
 
 local function pick(v, set, default)
@@ -124,6 +126,8 @@ function Text.Validate(t)
             if type(t.xp[k]) == "boolean" then out.xp[k] = t.xp[k] end
         end
     end
+    if type(t.deadText) == "boolean" then out.deadText = t.deadText end
+    if type(t.totNumbers) == "boolean" then out.totNumbers = t.totNumbers end
     return out
 end
 
@@ -808,8 +812,27 @@ local function restoreBlizz(st, kind)
     st.hidden[kind] = {}
 end
 
+-- Blizzards "Tot"-Text (DeadText am Zielrahmen; Mainline: am HealthBarsContainer, sonst an der Leiste): ab Werk per SetAlpha(0)
+-- verdeckt (Blizzard schaltet ihn nur per Show/Hide, das Alpha bleibt), Option text.deadText zeigt ihn wieder.
+local function hideDead(st, sk, show)
+    local fs = st.dead
+    if not fs then
+        local bar = sk.hb
+        if not isObject(bar) then return end
+        fs = field(bar, "DeadText")
+        if not (isObject(fs) and isFontString(fs)) then
+            local ok, parent = call(bar, "GetParent")
+            fs = ok and isObject(parent) and parent ~= sk.root and field(parent, "DeadText") or nil
+        end
+        if not (isObject(fs) and isFontString(fs)) then return end
+        st.dead = fs
+    end
+    call(fs, "SetAlpha", show and 1 or 0)
+end
+
 -- Rahmen (Skin.lua) ----------------------------------------------------------------------------------------------------------
 local function unitOf(sk)
+    if type(sk.unit) == "string" then return sk.unit end -- Rahmengruppen (Party.lua): Einheit je Pool-Rahmen
     local S = Skin.SPEC and Skin.SPEC[sk.id]
     return S and S.unit or sk.id
 end
@@ -872,9 +895,12 @@ function Text.Attach(sk, frameId)
     st.frameId = frameId or sk.id
     local cfg = Text.Config(st.frameId)
     local both = Text.BlizzardMode() == "BOTH"
+    local noNums = st.frameId == "tot" and Text.Config().totNumbers == false -- Zahlen am Ziel des Ziels aus (auch Blizzards)
+    if not st.values then hideDead(st, sk, Text.Config().deadText == true) end -- Vorschau hat keinen Blizzard-Rahmen
     for _, kind in ipairs(Text.BARS) do
         local c = cfg[kind]
         local fmt, display = c.format, c.display
+        if noNums then fmt = "off" end
         local mirror, color, anchor, split = false, c.color, nil, false
         if st.values then -- Vorschau: kein Blizzard-Text da, "Wie Blizzard" spiegelt Blizzards Einstellung in seiner Schrift
             if fmt == "blizzard" then
@@ -893,7 +919,7 @@ function Text.Attach(sk, frameId)
             -- BOTH an Blizzards Stelle: LeftText/RightText laegen unter dem Ring bzw. auf den Roehrenenden => verdeckt, eigene
             -- Kopien links/rechts im freien Teil der Roehre, in Blizzards Schrift und Farbe
             fmt, display, mirror, color, split = "pattern", "blizzard", true, "white", true
-        elseif testOn and not Text.Shows(fmt) then
+        elseif testOn and not noNums and not Text.Shows(fmt) then
             fmt, display = Text.TEST_FORMAT, Text.TEST_DISPLAY
         end
         if Text.IsOwn(fmt) then hideBlizz(st, sk, kind) else restoreBlizz(st, kind) end
@@ -970,6 +996,7 @@ function Text.Detach(sk)
     local st = sk and sk.text
     if not st then return end
     if hoverWatch[sk] then watchHover(sk, false) end
+    if st.dead then hideDead(st, sk, true) end -- /vials off: Blizzards Tot-Text wie vorgefunden
     for _, kind in ipairs(Text.BARS) do
         restoreBlizz(st, kind)
         local e = st.entries[kind]
@@ -1103,6 +1130,15 @@ function Text.RefreshAll()
         if sk and sk.applied then
             local ok, err = pcall(Text.Attach, sk, id)
             if not ok and Skin.RecordError then Skin.RecordError(err) end
+        end
+    end
+    local G = Skin.Party -- Rahmengruppe Gruppe (Party.lua): ein Eintrag "party" fuer alle Pool-Rahmen
+    if G and type(G.States) == "function" then
+        for _, sk in ipairs(G.States()) do
+            if sk.applied then
+                local ok, err = pcall(Text.Attach, sk, "party")
+                if not ok and Skin.RecordError then Skin.RecordError(err) end
+            end
         end
     end
     for st in pairs(xpStates) do

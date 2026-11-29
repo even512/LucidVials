@@ -2,16 +2,22 @@
 -- "fuer alle" und optional einen Eigenwert je Rahmen haben. Reine Daten-Logik ohne Frames; Skin.lua reicht die Funktionen
 -- als Skin.Defaults/Validate/RegisterArea/GetConfig/Set/SetOverride/HasOverride nach aussen.
 --
--- Aufbau:  { enabled, frames = { player, target, tot }, xp, auraSize,
+-- Aufbau:  { enabled, frames = { player, target, tot, party, raidparty, raid }, xp, altMana, auraSize, party = { look },
+--            raidparty = { look, <Kachel> }, raid = { look, <Kachel> },   (Kachel: Schema.TILE_DEFAULT)
 --            liquid = {...}, text = {...}, font = {...}, portrait = {...},          -- "fuer alle"
---            per = { player = { <bereich> = {...} }, target = ..., tot = ... } }   -- Eigenwert je Rahmen (fehlt = erbt)
+--            per = { player = { <bereich> = {...} }, target = ..., tot = ..., party = ... } } -- Eigenwert je Rahmen (fehlt = erbt)
 --
 --   * Eigenwerte gibt es je Bereich als Block: SetOverride(an) kopiert die "fuer alle"-Werte, SetOverride(aus) loescht ihn.
 --   * Pruefung feldweise: ein ungueltiges Feld faellt auf seinen Standard zurueck, nie der ganze Abschnitt.
 --   * Bereiche melden ihre Module per RegisterArea an (liquid hier, font/text/portrait in ihren Modulen). Ein Vertrags-Bereich
 --     ohne Anmeldung (Modul fehlt) wird unveraendert durchgereicht, andere unbekannte Felder fallen weg.
 --   * Globale Felder eines Bereichs (liquid.slosh*: die Bewegungsphysik ist eine fuer alle Roehren) kommen immer aus "fuer alle".
---   * Das Element "xp" (text/font) gibt es nur unter "fuer alle"; Portrait-Eigenwerte nur fuer Spieler und Ziel.
+--   * Das Element "xp" (text/font) gibt es nur unter "fuer alle"; Portrait-Eigenwerte nur fuer Spieler, Ziel und Gruppe.
+--   * Rahmengruppe "party" (1.2.0, Party.lua): die klassischen Gruppenrahmen teilen sich EINEN Eintrag im Rahmen-Waehler
+--     (frames.party, per.party); die Optik der Gruppe steht unter party.look (full|lite|static, gilt nur "fuer alle").
+--   * Rahmengruppen "raidparty" (Gruppe im Schlachtzugstil) und "raid" (Schlachtzug), Stufe 3 (Raid.lua): je ein Schalter
+--     (frames.raidparty, frames.raid; ab Werk AUS, Entscheidung 28.11. - Profile ohne Wert bleiben aus) und eine Optik (raidparty.look, raid.look; Standard lite). Im Rahmen-Waehler teilen sich beide
+--     den Eintrag "raid" (per.raid), nur fuer die Fluessigkeit; Name, Status und Rolle zeichnet die Raid-Kachel selbst (Anhang R).
 --   * Optional def.migrate(out, raw) je Bereich: nach der Pruefung des ganzen Abschnitts alte Felder aus der Rohfassung
 --     uebernehmen (z. B. portrait.mirror -> mirrorPlayer/mirrorTarget, Hotfix 1.1.4).
 local _, ns = ...
@@ -20,21 +26,123 @@ local Store = ns.Store
 local Schema = {}
 ns.UnitFrameSchema = Schema
 
-Schema.FRAMES = { "player", "target", "tot" }
-local FRAME_SET = { player = true, target = true, tot = true }
+Schema.FRAMES = { "player", "target", "tot", "party", "raid" }
+local FRAME_SET = { player = true, target = true, tot = true, party = true, raid = true }
 Schema.FRAME_SET = FRAME_SET
+-- Schalter unter frames (Rahmen bzw. Rahmengruppen); raidparty hat keinen eigenen Eintrag im Rahmen-Waehler (nutzt "raid")
+local SWITCHES = { player = true, target = true, tot = true, party = true, raidparty = true, raid = true }
+Schema.SWITCHES = SWITCHES
 -- Bereiche aus dem Vertrag (werden ohne Anmeldung durchgereicht), in dieser Reihenfolge
 Schema.CONTRACT_AREAS = { liquid = true, text = true, font = true, portrait = true }
 -- Rahmen mit Eigenwert je Bereich (fehlt = alle drei); das Ziel des Ziels hat immer das statische Portrait
-Schema.AREA_FRAMES = { portrait = { player = true, target = true } }
+-- Texte und Schrift ohne "raid": an Compact-Rahmen bleiben Name und Statustext Blizzard (nur SetAlpha an Blizzard-Teilen)
+Schema.AREA_FRAMES = { portrait = { player = true, target = true, party = true },
+    text = { player = true, target = true, tot = true, party = true },
+    font = { player = true, target = true, tot = true, party = true } }
 Schema.SHARED_ELEMENT = "xp" -- text/font-Element, das nur "fuer alle" gilt (die XP-Roehre ist kein Rahmen)
 -- Felder auf oberster Ebene, die keine Bereiche sind
-local RESERVED = { enabled = true, frames = true, xp = true, auraSize = true, per = true }
+-- altMana: Mana-Roehre in Gestalt (AltMana.lua), gilt nur "fuer alle" wie xp
+-- combatGlow: Kampf-Schimmer um den Spieler-Ring (Combat.lua, Standard aus), gilt nur "fuer alle"
+-- party/raidparty/raid: Einstellungen der Rahmengruppen (Optik), gelten nur "fuer alle"
+local RESERVED = { enabled = true, frames = true, xp = true, altMana = true, combatGlow = true, auraSize = true, per = true, party = true,
+    raidparty = true, raid = true }
 
 -- Auren-Groesse am Ziel (unitframes.auraSize, ganze Pixel/UI-Einheiten; Deco.lua legt Knoepfe, Abstaende und Reihen danach aus)
 Schema.AURA_SIZE = { default = 22, min = 14, max = 36 }
 
 local copy = Store.DeepCopy
+
+-- Optik je Rahmengruppe (party.look): full = volle Roehre, lite = Sparhebel (kein Schwappen, gedrosselter Takt, keine Spur/
+-- Effekte), static = Roehre ohne Treiber (fester Pegel, nur bei Wertaenderung neu gezeichnet)
+Schema.LOOKS = { full = true, lite = true, static = true }
+Schema.GROUP_LOOK = { party = "full", raidparty = "lite", raid = "lite" } -- Standard je Rahmengruppe (gestaffelt, Spec)
+
+-- Zier der klassischen Gruppe (Anhang R, Party.lua), je ein Schalter, ab Werk alle an: Rollen-Plakette (role), Klassen-Edelstein
+-- (gem), Stufe am Ring (level), Auren in runder Bronzefassung (auras). Gilt nur "fuer alle" (wie party.look).
+Schema.PARTY_PARTS = { "role", "gem", "level", "auras" }
+local PARTY_PART_SET = { role = true, gem = true, level = true, auras = true }
+
+-- Raid-Kachel (Anhang R, Raid.lua) je Compact-Gruppe (raidparty, raid; nicht party): Form (liegende Roehre / Phiole hochkant),
+-- Mana-Roehre (nur Heiler / alle / keine), Fluessigkeitsfarbe (gruen / Klassenfarbe), Rollen-Plakette, Roehrenhoehe (Anteil der
+-- freien Kachelhoehe) und Schriftgroesse (0 = nach Kachelhoehe). Groesse und Lage der Kachel bestimmt Blizzards Bearbeitungsmodus.
+-- Namensschrift (1.2.0, Reiter Schrift "Namen in Gruppe & Raid"), je Rahmengruppe: nameColor (default = wie bisher | white | class),
+-- nameAlign (left | center | right), nameMax (0 = ohne Kuerzung, sonst 4..24 Zeichen, gekuerzt mit "..."), nameMono (monochrom,
+-- Kontur-Zusatz). Nur Kacheln (raidparty, raid), weil die klassische Gruppe Schrift/Groesse/Kontur/Schatten aus dem Bereich
+-- font (Rahmen "party") nimmt: nameFace, nameOutline (none|thin|thick), nameShadow; die Groesse ist fontSize (0 = Auto, wie bisher).
+Schema.NAME_ENUMS = { nameColor = { default = true, white = true, class = true }, nameAlign = { left = true, center = true, right = true },
+    nameOutline = { none = true, thin = true, thick = true } }
+Schema.NAME_MAX = { 4, 24 }
+-- animEvery (1.2.0, je Rahmengruppe): Animationstakt der Roehren - 1 = jedes Bild (Standard, bisherige Optik), 2 = jedes 2., 3 = jedes 3. Bild
+-- (Roehren gleichmaessig versetzt, echte Zeitbasis); spart Rechenzeit bei vielen Kacheln
+Schema.ANIM_EVERY = { 1, 2, 3 }
+Schema.NAME_DEFAULT = { nameColor = "default", nameAlign = "left", nameMax = 0, nameMono = false, animEvery = 1 }
+Schema.NAME_TILE_DEFAULT = { nameFace = "Marcellus", nameOutline = "none", nameShadow = true }
+local function nameField(k, v)
+    local E = Schema.NAME_ENUMS[k]
+    if E then return type(v) == "string" and E[v] == true end
+    if k == "animEvery" then return v == 1 or v == 2 or v == 3 end
+    if k == "nameMono" or k == "nameShadow" then return type(v) == "boolean" end
+    if k == "nameFace" then return type(v) == "string" and #v >= 1 and #v <= 64 and not v:find("|", 1, true) and not v:find("%c") and true or false end
+    if k == "nameMax" then
+        local R = Schema.NAME_MAX
+        return type(v) == "number" and v == math.floor(v) and (v == 0 or (v >= R[1] and v <= R[2]))
+    end
+    return nil
+end
+Schema.TILE_GROUPS = { raidparty = true, raid = true }
+Schema.TILE_ENUMS = { shape = { horizontal = true, vertical = true }, power = { healer = true, all = true, none = true },
+    color = { green = true, class = true } }
+-- roleSize: Groesse der Rollen-Plakette als Anteil der bisherigen Groesse (1 = wie vor 1.2.0), ab Werk 80 %; gilt auch an der
+-- klassischen Gruppe (party.roleSize)
+Schema.ROLE_SIZE = { 0.5, 1.2 }
+Schema.ROLE_SIZE_DEFAULT = 0.8
+Schema.TILE_DEFAULT = { shape = "horizontal", power = "healer", color = "green", role = true, tube = 1, fontSize = 0, roleSize = 0.8,
+    nameColor = "default", nameAlign = "left", nameMax = 0, nameMono = false, nameFace = "Marcellus", nameOutline = "none", nameShadow = true,
+    animEvery = 1, pistonOn = true, pistonSize = 0.75 }
+Schema.TILE_RANGE = { tube = { 0.5, 1 }, fontSize = { 7, 18 }, roleSize = Schema.ROLE_SIZE, pistonSize = { 0.25, 1 } } -- fontSize 0 = automatisch
+
+local function tileField(k, v)
+    local n = nameField(k, v)
+    if n ~= nil then return n end
+    local E, R = Schema.TILE_ENUMS[k], Schema.TILE_RANGE[k]
+    if E then return type(v) == "string" and E[v] == true end
+    if k == "role" or k == "pistonOn" then return type(v) == "boolean" end
+    if R then
+        if type(v) ~= "number" or v ~= v then return false end
+        if k == "fontSize" and v == 0 then return true end
+        return v >= R[1] and v <= R[2]
+    end
+    return false
+end
+
+--- Einstellungen einer Rahmengruppe pruefen: bereinigte Kopie und das erste ungueltige Feld
+local function validateGroup(name, x)
+    local out = { look = Schema.GROUP_LOOK[name] }
+    if name == "party" then
+        for k in pairs(PARTY_PART_SET) do out[k] = true end
+        out.roleSize = Schema.ROLE_SIZE_DEFAULT
+        for k, v in pairs(Schema.NAME_DEFAULT) do out[k] = v end
+    end
+    local tile = Schema.TILE_GROUPS[name]
+    if tile then for k, v in pairs(Schema.TILE_DEFAULT) do out[k] = v end end
+    if type(x) ~= "table" then return out, name end
+    local bad = nil
+    for k, v in pairs(x) do
+        if k == "look" then
+            if type(v) == "string" and Schema.LOOKS[v] then out.look = v elseif not bad then bad = name .. ".look" end
+        elseif name == "party" and Schema.NAME_DEFAULT[k] ~= nil then
+            if nameField(k, v) then out[k] = v elseif not bad then bad = name .. "." .. k end
+        elseif name == "party" and k == "roleSize" then
+            if type(v) == "number" and v == v and v >= Schema.ROLE_SIZE[1] and v <= Schema.ROLE_SIZE[2] then out[k] = v
+            elseif not bad then bad = name .. "." .. k end
+        elseif name == "party" and PARTY_PART_SET[k] then
+            if type(v) == "boolean" then out[k] = v elseif not bad then bad = name .. "." .. k end
+        elseif tile and Schema.TILE_DEFAULT[k] ~= nil then
+            if tileField(k, v) then out[k] = v elseif not bad then bad = name .. "." .. k end
+        end -- unbekannte Felder fallen weg
+    end
+    return out, bad
+end
 
 -- Bereiche ----------------------------------------------------------------------------------------------------------------
 local areas, areaOrder = {}, {}
@@ -94,20 +202,33 @@ end
 -- Impuls beim Einsetzen der Regeneration nach der 5-Sekunden-Regel, Standard aus).
 -- Hotfix 1.1.3, global: regenCountdown (Ring am Ende der eigenen Mana-Roehre laeuft in 5 s voll, Standard aus), regenSeconds
 -- (Sekundenzahl im Ring, Standard an), healStrength ("ghost": Staerke der Heil-Vorschau, Schema.HEAL_STRENGTH, 1 = bisherige Optik).
+-- 5-Sekunden-Regel (1.2.0, alle global): regenCostOnly (Countdown/Impuls nur bei Zaubern mit Manakosten, Standard an), Anzeigen als
+-- Mehrfachschalter regenRing (Ring wie bisher, Standard an), regenTint (Toenung der Mana-Roehre, aus), regenGlow (Strahlen = Glanz an
+-- den Roehrenkanten, aus), regenTintMode (fade = einblenden | sweep = von links nach rechts fuellen, Standard fade), regenGleam
+-- (kleiner Glanz zum Roehrenende, Standard an). Alle Anzeigen haengen am Hauptschalter regenCountdown.
+-- healthColor (1.2.0, je Rahmen): Farbe der Lebens-Roehre. default = wie bisher (Spieler gruen, Ziel nach Reaktion), class = Spieler
+-- in Klassenfarbe (NPC wie bisher gruen), classnpc = Spieler in Klassenfarbe, NPC nach Reaktion (nur Ziel/Ziel des Ziels)
+Schema.HEALTH_COLORS = { default = true, class = true, classnpc = true }
 Schema.STYLES = { edge = true, piston = true }
+Schema.REGEN_TINT_MODES = { fade = true, sweep = true }
 Schema.HEAL_STRENGTH = { min = 0.5, max = 2 }
 local LIQUID_KEYS = { smooth = "bool", trail = "bool", slosh = "bool", sloshStrength = "unit", sloshDamping = "unit",
     style = "style", fx = "bool", debuffs = "bool", regenPulse = "bool", regenCountdown = "bool", regenSeconds = "bool",
-    healStrength = "ghost" }
+    healStrength = "ghost", regenCostOnly = "bool", regenRing = "bool", regenTint = "bool", regenGlow = "bool", regenTintMode = "tintMode",
+    regenGleam = "bool", healthColor = "hcolor" }
 
 function Schema.LiquidDefaults()
     return { smooth = true, trail = true, slosh = true, sloshStrength = 0.6, sloshDamping = 0.4, style = "piston",
-        fx = true, debuffs = true, regenPulse = false, regenCountdown = false, regenSeconds = true, healStrength = 1 }
+        fx = true, debuffs = true, regenPulse = false, regenCountdown = false, regenSeconds = true, healStrength = 1,
+        regenCostOnly = true, regenRing = true, regenTint = false, regenGlow = false, regenTintMode = "fade", regenGleam = true,
+        healthColor = "default" }
 end
 
 local function validLiquid(kind, v)
     if kind == "bool" then return type(v) == "boolean" end
     if kind == "style" then return type(v) == "string" and Schema.STYLES[v] == true end
+    if kind == "hcolor" then return type(v) == "string" and Schema.HEALTH_COLORS[v] == true end
+    if kind == "tintMode" then return type(v) == "string" and Schema.REGEN_TINT_MODES[v] == true end
     if kind == "ghost" then
         local H = Schema.HEAL_STRENGTH
         return type(v) == "number" and v == v and v >= H.min and v <= H.max
@@ -128,12 +249,14 @@ function Schema.ValidateLiquid(t)
 end
 
 Schema.RegisterArea("liquid", { defaults = Schema.LiquidDefaults, validate = Schema.ValidateLiquid,
-    global = { "slosh", "sloshStrength", "sloshDamping", "regenPulse", "regenCountdown", "regenSeconds", "healStrength" } })
+    global = { "slosh", "sloshStrength", "sloshDamping", "regenPulse", "regenCountdown", "regenSeconds", "healStrength",
+        "regenCostOnly", "regenRing", "regenTint", "regenGlow", "regenTintMode", "regenGleam" } })
 
 -- Abschnitt ---------------------------------------------------------------------------------------------------------------
 function Schema.Defaults()
-    local out = { enabled = true, frames = { player = true, target = true, tot = true }, xp = true,
-        auraSize = Schema.AURA_SIZE.default }
+    local out = { enabled = true, frames = { player = true, target = true, tot = true, party = true, raidparty = false, raid = false },
+        xp = true, altMana = true, combatGlow = false, auraSize = Schema.AURA_SIZE.default, party = (validateGroup("party", {})),
+        raidparty = (validateGroup("raidparty", {})), raid = (validateGroup("raid", {})) }
     for _, name in ipairs(areaOrder) do out[name] = areas[name].defaults() end
     return out
 end
@@ -167,7 +290,7 @@ function Schema.Validate(v)
     local out, bad = Schema.Defaults(), nil
     local function mark(k) if not bad then bad = k end end
     for k, x in pairs(v) do
-        if k == "enabled" or k == "xp" then -- xp: Erfahrungsleiste als Roehre (XP.lua)
+        if k == "enabled" or k == "xp" or k == "altMana" or k == "combatGlow" then -- xp: Erfahrungsleiste (XP.lua), altMana: Mana in Gestalt (AltMana.lua)
             if type(x) == "boolean" then out[k] = x else mark(k) end
         elseif k == "auraSize" then
             local R = Schema.AURA_SIZE
@@ -177,11 +300,15 @@ function Schema.Validate(v)
                 mark(k)
             else
                 for fk, fv in pairs(x) do
-                    if FRAME_SET[fk] then
+                    if SWITCHES[fk] then
                         if type(fv) == "boolean" then out.frames[fk] = fv else mark(k .. "." .. tostring(fk)) end
                     end -- unbekannte Rahmen fallen weg
                 end
             end
+        elseif Schema.GROUP_LOOK[k] then
+            local g, d = validateGroup(k, x)
+            out[k] = g
+            if d then mark(d) end
         elseif k == "per" then
             local per, d = validatePer(x)
             out.per = per

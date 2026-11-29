@@ -240,20 +240,38 @@ local function recordError(err)
     while #errors > Style.MAX_ERRORS do table.remove(errors, 1) end
 end
 
+-- Messung (Perf.lua, /vials perf): Style.perf = { fastMs, fastN, slowMs, slowN, inside, prof } oder nil; nur Zeitnahmen um die
+-- Stepper, sonst nichts (inside = die Stepper laufen gerade)
+Style.perf = nil
+
 local function driverStep(dt)
     driverTime = driverTime + dt
     driverAcc = driverAcc + dt
     local fastBusy = false
+    local pf = Style.perf
+    local prof = pf and pf.prof
+    local p0 = prof and prof()
+    if pf then pf.inside = true end
     for _, fn in ipairs(fastSteppers) do
         local ok, more = pcall(fn, driverTime)
         if not ok then recordError(more) elseif more then fastBusy = true end
     end
+    if pf then
+        pf.inside = false
+        if prof then pf.fastMs, pf.fastN = pf.fastMs + (prof() - p0), pf.fastN + 1 end
+    end
     if driverAcc < Style.DRIVER_DT then return end -- zwischen zwei Takten: erst der naechste Takt entscheidet ueber das Ruhen
     driverAcc = 0
     local busy = false
+    local p1 = prof and prof()
+    if pf then pf.inside = true end
     for _, fn in ipairs(steppers) do
         local ok, more = pcall(fn, driverTime)
         if not ok then recordError(more) elseif more then busy = true end
+    end
+    if pf then
+        pf.inside = false
+        if prof then pf.slowMs, pf.slowN = pf.slowMs + (prof() - p1), pf.slowN + 1 end
     end
     if not busy and not fastBusy and driver then
         driverOn = false

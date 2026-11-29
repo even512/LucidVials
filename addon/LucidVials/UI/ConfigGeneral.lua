@@ -1,5 +1,5 @@
 -- Reiter "Allgemein" (Delta Ausbau 1.1.0, E2): Ein/Aus, welche Rahmen, Erfahrungsroehre, Auren-Groesse am Ziel und der Hinweis auf
--- Fremd-Einheitenrahmen-Addons. Alle Werte gehen ueber Skin.Set (Pruefung, Profil, sofort anwenden, kein /reload).
+-- Fremd-Einheitenrahmen-Addons. Gruppen- und Schlachtzugrahmen stehen seit 1.2.0 im eigenen Reiter "Gruppe & Raid" (UI/ConfigGroup.lua). Alle Werte gehen ueber Skin.Set (Pruefung, Profil, sofort anwenden, kein /reload).
 -- Fasst keine Blizzard-Frames an; im Kampf bedienbar (der Skin arbeitet nur mit Alpha und eigenen Frames).
 local _, ns = ...
 local Skin = ns.UnitFrameSkin
@@ -23,7 +23,7 @@ end
 Config.RegisterPage("general", {
     label = "UI_TAB_GENERAL",
     order = 10,
-    height = 340,
+    height = 420,
     build = function(page)
         page.enabled = W.CheckAt(page, L.UI_FRAMES_ENABLE, L.UI_FRAMES_ENABLE_TIP, 0, -4,
             function(v) set(page, "enabled", v) end)
@@ -55,6 +55,7 @@ Config.RegisterPage("general", {
         page.auraReset = W.Button(page, L.UI_FRAMES_AURA_RESET, 150, function() set(page, "auraSize", R.default) end)
         page.auraReset:SetPoint("TOPLEFT", 394, -172)
 
+
         local h3 = W.Header(page, L.UI_GENERAL_HEAD_OTHER, 740)
         h3:SetPoint("TOPLEFT", 0, -218)
         page.foreignNote = W.Note(page, 4, -242, 736, "GameFontHighlightSmall", C.muted)
@@ -80,5 +81,6 @@ Config.RegisterPage("general", {
         if Skin.IsTesting() or (XP and XP.TestMode()) or (Fx and Fx.TestDebuffsActive()) then
             xpcall(ns.UnitFrames.sub.test, geterrorhandler(), "off")
         end
+        if Config.Group and Config.Group.StopTests then Config.Group.StopTests() end -- Gruppen-/Schlachtzug-Tests
     end,
 })

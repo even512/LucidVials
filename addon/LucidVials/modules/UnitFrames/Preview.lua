@@ -24,13 +24,13 @@ ns.Preview = Preview
 Skin.Preview = Preview
 
 Preview.SIZE = { w = 260, h = 200 }
-Preview.TESTS = { "heal", "hit", "mana", "regen", "countdown", "slosh", "shield", "poison", "curse", "disease", "magic",
+Preview.TESTS = { "heal", "hit", "mana", "regen", "countdown", "cdring", "cdtint", "cdfill", "cdglow", "slosh", "shield", "poison", "curse", "disease", "magic",
     "combat", "death", "low", "numbers", "all" }
 Preview.TESTS_BY_PAGE = { general = { "all" },
-    liquid = { "heal", "hit", "mana", "regen", "countdown", "slosh", "shield", "poison", "curse", "disease", "magic" },
+    liquid = { "heal", "hit", "mana", "regen", "countdown", "cdring", "cdtint", "cdfill", "cdglow", "slosh", "shield", "poison", "curse", "disease", "magic" },
     portrait = { "hit", "heal", "combat", "death", "low" }, text = { "numbers" }, font = { "numbers" } }
 Preview.FRAMES = { player = true, target = true }
-Preview.KINDS = { normal = true, elite = true, rare = true, rareelite = true, boss = true }
+Preview.KINDS = { player = true, normal = true, elite = true, rare = true, rareelite = true, boss = true }
 Preview.LEVEL_KINDS = { health = true, power = true, xp = true }
 Preview.DEBUFFS = { poison = "Poison", curse = "Curse", disease = "Disease", magic = "Magic" }
 -- Beispielrahmen wie Blizzards PlayerFrame/TargetFrame (232 x 100) oben in der Buehne; Ersatz-Regionen (TOPLEFT-Versatz) an
@@ -300,6 +300,22 @@ local function blizzTextDy(id, kind)
     return Preview.BLIZZ_TEXT_DY[kind]
 end
 
+--- Roehren-Farbe der Buehne: wie Skin.HealthColorTint, nur mit dem Beispiel statt der Einheit: Spieler-Buehne = eigene Klasse, Ziel-Art
+--- "player" = Spieler als Ziel (eigene Klasse als Beispiel), sonst ein feindlicher NPC
+function Preview.HealthTint(frameId, mode, kind)
+    local player = frameId == "player"
+    local isPlayerUnit = player or kind == "player"
+    if (mode == "class" or mode == "classnpc") then
+        if isPlayerUnit then
+            local c = Skin.ClassTint("player")
+            if c then return c end
+        elseif mode == "class" then
+            return Skin.TINTS.friendly
+        end
+    end
+    return player and Skin.TINTS.player or (kind == "player" and Skin.TINTS.friendly or Skin.TINTS.hostile)
+end
+
 --- Einstellungen des Buehnen-Rahmens auf den Schein-Rahmen (wie Skin.apply, ohne Blizzard)
 local function applySk(core, sk)
     local cfg = frameConfig(sk.id)
@@ -318,9 +334,12 @@ local function applySk(core, sk)
     if ns.LiquidFizz then
         ns.LiquidFizz.SetPulse(sk.power, player and lq.regenPulse == true)
         ns.LiquidFizz.SetCountdown(sk.power, player and lq.regenCountdown == true, lq.regenSeconds ~= false)
+        ns.LiquidFizz.SetRegenStyle(sk.power, { ring = lq.regenRing ~= false, tint = lq.regenTint == true, glow = lq.regenGlow == true,
+            mode = lq.regenTintMode, gleam = lq.regenGleam ~= false })
+        ns.LiquidFizz.SetCostOnly(lq.regenCostOnly ~= false)
     end
     Liquid.SetGhostStrength(sk.health, lq.healStrength)
-    Liquid.SetTint(sk.health, player and Skin.TINTS.player or Skin.TINTS.hostile)
+    Liquid.SetTint(sk.health, Preview.HealthTint(sk.id, lq.healthColor, core.kind))
     Liquid.SetTint(sk.power, Skin.PowerTint({ id = "player" }))
     sk.holder:Show()
     Liquid.Show(sk.health)
@@ -347,7 +366,10 @@ local function removeSk(core, sk)
     if Skin.Text then safe(Skin.Text.Detach, sk) end
     if Skin.Deco then safe(Skin.Deco.Remove, sk) end
     Liquid.SetHealGhost(sk.health, nil)
-    if ns.LiquidFizz then ns.LiquidFizz.SetCountdown(sk.power, false) end
+    if ns.LiquidFizz then
+        ns.LiquidFizz.EndTest(sk.power)
+        ns.LiquidFizz.SetCountdown(sk.power, false)
+    end
     for _, lb in ipairs({ sk.health, sk.power }) do
         Liquid.SetSegment(lb, "shield", nil)
         Liquid.SetFx(lb, nil, false, false)
@@ -520,11 +542,23 @@ function TEST.regen(core)
     local Fizz = ns.LiquidFizz
     return Fizz ~= nil and Fizz.TestPulse(core.cur.power) or false
 end
---- Countdown bis zur Regeneration (Option liquid.regenCountdown; aus => nichts), danach ggf. der Impuls
+--- Countdown bis zur Regeneration mit den gewaehlten Anzeigen (Ring/Toenung/Strahlen; laeuft auch bei ausgeschaltetem Hauptschalter
+--- fuer die Dauer des Tests), danach ggf. der Impuls
 function TEST.countdown(core)
     local Fizz = ns.LiquidFizz
     return Fizz ~= nil and Fizz.TestCountdown(core.cur.power) or false
 end
+--- je eine Anzeige der 5-Sekunden-Regel einzeln (unabhaengig von den Einstellungen): 5 s Warten, dann setzt die Regeneration ein
+local function countdownStyle(style)
+    return function(core)
+        local Fizz = ns.LiquidFizz
+        return Fizz ~= nil and Fizz.TestCountdown(core.cur.power, style) or false
+    end
+end
+TEST.cdring = countdownStyle("ring") -- Ring
+TEST.cdtint = countdownStyle("tint") -- Toenung (Einblenden)
+TEST.cdfill = countdownStyle("fill") -- Von links fuellen
+TEST.cdglow = countdownStyle("glow") -- Strahlen
 TEST.slosh = testSlosh
 TEST.shield = testShield
 function TEST.combat(core)

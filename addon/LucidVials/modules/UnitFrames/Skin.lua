@@ -89,6 +89,21 @@ Skin.SPEC = SPEC
 -- Fremde Einheitenrahmen-Addons: ist eines geladen, bleibt der Skin aus (ElvUI nur mit aktivem Einheitenrahmen-Modul).
 -- HaboonOrbs fehlt bewusst: es ersetzt die Rahmen nur in einem Modus, der sich nicht verlaesslich erkennen laesst (Delta).
 Skin.CONFLICT_ADDONS = { "ElvUI", "ShadowedUnitFrames", "PitBull4", "UnitFramesLite", "XPerl", "EasyFrames", "GlassUnitFrames" }
+-- Konflikt je Rahmengruppe (1.2.0): Addons, die nur Gruppen-/Raidrahmen ersetzen, sperren nur diese Gruppe (Spieler/Ziel/ToT
+-- bleiben bei Lucid Vials). Die globale Sperre oben gilt fuer jede Gruppe mit (ElvUI nur mit aktivem Einheitenrahmen-Modul).
+--   Cell   Quelltext gelesen (recherche-120 D4): eigene Gruppen-Koepfe, versteckt Blizzards Party-/Raidrahmen per SetParent.
+--   VuhDo  nicht im Quelltext geprueft (Allgemeinwissen): ersetzt Gruppe und Raid, blendet Blizzards Gruppenrahmen ab Werk aus.
+--   RaidFrameSettings  (Stufe 3, recherche-120 D4 b) hookt dieselben Compact-Funktionen und faerbt/texturiert healthBar: nur
+--          die Compact-Gruppen (raidparty, raid) bleiben dann Blizzard (bzw. bei RaidFrameSettings).
+-- Grid2 steht bewusst nicht in der Liste: ob es die Gruppe ausblendet, haengt an seiner Einstellung. Dafuer greift die
+-- Zustandspruefung GROUP_ROOTS: haengt ein Wurzel-Frame der Gruppe nicht mehr an seinem Blizzard-Elternframe, hat ihn ein
+-- Fremd-Addon umgehaengt (Cells Weg) => Sperre "hidden". Nur GetParent wird gelesen, nichts gesetzt. Je Gruppe eine Liste
+-- { Frame, erwarteter Elternframe }; ein Frame, den es (noch) nicht gibt, wird uebersprungen (CompactPartyFrame entsteht spaet).
+Skin.CONFLICT_GROUP_ADDONS = { party = { "Cell", "VuhDo" }, raidparty = { "Cell", "VuhDo", "RaidFrameSettings" },
+    raid = { "Cell", "VuhDo", "RaidFrameSettings" } }
+Skin.GROUP_ROOTS = { party = { { "PartyFrame", "UIParent" } },
+    raidparty = { { "PartyFrame", "UIParent" }, { "CompactPartyFrame", "PartyFrame" } },
+    raid = { { "CompactRaidFrameContainer", "UIParent" } } }
 
 -- Profil ----------------------------------------------------------------------------------------------------------------
 -- Schema 2 (Schema.lua): Werte "fuer alle" plus Eigenwerte je Rahmen (unitframes.per), Bereiche per Skin.RegisterArea.
@@ -202,10 +217,22 @@ local function elvUnitFramesOn()
     return not ok or on ~= false
 end
 
---- Name des geladenen Fremd-Einheitenrahmen-Addons oder nil
-function Skin.Conflict()
+--- Name des geladenen Fremd-Einheitenrahmen-Addons oder nil. Mit group ("party"|"raidparty"|"raid") die Sperre dieser Rahmengruppe: die globale
+--- Sperre, ein Addon aus CONFLICT_GROUP_ADDONS[group] oder "hidden" (Blizzards Gruppenrahmen von einem Fremd-Addon umgehaengt).
+function Skin.Conflict(group)
     for _, name in ipairs(Skin.CONFLICT_ADDONS) do
         if addonLoaded(name) and (name ~= "ElvUI" or elvUnitFramesOn()) then return name end
+    end
+    if group == nil then return nil end
+    for _, name in ipairs(Skin.CONFLICT_GROUP_ADDONS[group] or {}) do
+        if addonLoaded(name) then return name end
+    end
+    for _, pair in ipairs(Skin.GROUP_ROOTS[group] or {}) do
+        local root, want = _G[pair[1]], _G[pair[2]]
+        if isObject(root) and isObject(want) then
+            local ok, parent = call(root, "GetParent")
+            if ok and parent ~= want then return "hidden" end
+        end
     end
     return nil
 end
@@ -392,7 +419,7 @@ Skin.SyncPrediction = function(id) syncHealGhost(skins[id]) end
 local function hookSync(sk, obj, isTex)
     if ghostHooked[obj] or type(hooksecurefunc) ~= "function" then return end
     ghostHooked[obj] = true
-    local function upd() syncHealGhost(skins[sk.id]) end
+    local function upd() syncHealGhost(skins[sk.id] or sk) end -- Gruppenrahmen (Party.lua): eigener Zustand, nicht in skins
     if isTex then
         for _, m in ipairs({ "Show", "Hide", "SetShown" }) do
             if type(field(obj, m)) == "function" then pcall(hooksecurefunc, obj, m, upd) end
@@ -404,6 +431,7 @@ local function hookSync(sk, obj, isTex)
     call(obj, "HookScript", "OnHide", upd)
 end
 
+--- Heil-Vorschau, Schild und Heil-Absorption an die Lebensroehre eines Rahmens; sk.found nennt Blizzards Segmente (parentKeys)
 local function healGhost(sk)
     local any = false
     for _, k in ipairs(Skin.HEAL_BARS) do
@@ -433,6 +461,16 @@ local function healGhost(sk)
     end
     syncHealGhost(sk)
 end
+-- auch fuer die klassischen Gruppenrahmen (Party.lua, Nachtrag Heil-Vorschau 1.2.0): gleiche Segmente unter HealthBar
+Skin.AttachPrediction = healGhost
+
+--- Heil-Vorschau, Schild und Glimmen einer Lebensroehre verbergen (Ausschalten; Blizzards Teile stellt restoreBlizzard her)
+function Skin.ClearPrediction(lb)
+    if not lb then return end
+    Liquid.SetHealGhost(lb, nil)
+    for k in pairs(Liquid.SEGMENTS) do Liquid.SetSegment(lb, k, nil) end
+    for k in pairs(Liquid.SEG_GLOWS) do Liquid.SetSegGlow(lb, k, false) end
+end
 
 --- Ausschalten: Alpha 1, nicht "das alte Alpha" - Blizzards Alpha wird nie gelesen (Spieler-Texturen liefern laut S0 ein
 --- secret Alpha). Diese Zier-Texturen stehen bei Blizzard auf 1; Blitz/Status steuert Blizzard ueber Show/Hide bzw. eigene
@@ -450,10 +488,10 @@ end
 --- Schrift eines Textes setzen (Fonts.lua, ns.Fonts): mit element ("name"|"level") gilt die gewaehlte Schrift samt Groesse, Kontur und
 --- Schatten des Rahmens frameId, size ist dann die Auto-Groesse (heutige Groesse); ohne element die feste Standard-Optik
 --- (Marcellus mit Tintenschatten) fuer Texte ohne eigene Einstellung (Aura-Zaehler).
-local function setFont(fs, size, element, frameId)
+local function setFont(fs, size, element, frameId, mono)
     local F = ns.Fonts
     if F then
-        if element then F.Apply(fs, element, frameId, size) else F.ApplyDefault(fs, size) end
+        if element then F.Apply(fs, element, frameId, size, mono) else F.ApplyDefault(fs, size) end
         return
     end
     -- ohne Fonts.lua: der bisherige Weg (Marcellus, Tintenschatten, Rueckfall auf die Standardschrift)
@@ -465,6 +503,21 @@ local function setFont(fs, size, element, frameId)
     call(fs, "SetShadowOffset", 1, -1)
 end
 Skin.SetFont = setFont
+
+--- Name kuerzen (Gruppe & Raid, Option nameMax): nur lesbare Texte, nach Zeichen (UTF-8), mit "..." am Ende; max 0/nil = unveraendert.
+--- Secret oder kein Text: unveraendert durchgereicht (die Engine kuerzt dann an der Breite).
+function Skin.ShortenName(s, max)
+    if type(s) ~= "string" or Compat.IsSecret(s) or type(max) ~= "number" or max < 1 then return s end
+    local n, pos = 0, 1
+    local len = #s
+    while pos <= len do
+        n = n + 1
+        if n > max then return s:sub(1, pos - 1) .. "..." end
+        local b = s:byte(pos)
+        pos = pos + (b >= 240 and 4 or b >= 224 and 3 or b >= 192 and 2 or 1)
+    end
+    return s
+end
 
 --- Blizzard-Teile eines Rahmens suchen (einmal je Wurzel; neu, wenn die Wurzel wechselt)
 local function discover(sk, root)
@@ -593,7 +646,35 @@ local function unitExists(unit)
     return ok and Compat.Bool(v)
 end
 
+--- Klassenfarbe als Roehren-Toenung; nil, wenn die Einheit kein (lesbarer) Spieler oder die Klasse unlesbar/secret ist
+function Skin.ClassTint(unit)
+    if readFlag(_G.UnitIsPlayer, unit) ~= true or type(UnitClass) ~= "function" then return nil end
+    local ok, _, token = pcall(UnitClass, unit)
+    if not ok or Compat.IsSecret(token) or type(token) ~= "string" then return nil end
+    local C = _G.RAID_CLASS_COLORS
+    local c = type(C) == "table" and C[token] or nil
+    if type(c) ~= "table" or not (Compat.Num(c.r) and Compat.Num(c.g) and Compat.Num(c.b)) then return nil end
+    return { tex = "mono", color = { c.r, c.g, c.b } }
+end
+
+--- Toenung der Lebens-Roehre nach liquid.healthColor (default | class | classnpc): Spieler in Klassenfarbe, NPC je nach Wahl gruen
+--- (class) oder nach Reaktion (classnpc); nil => es gilt die bisherige Farbe (auch bei secret Werten)
+function Skin.HealthColorTint(id, unit)
+    local cfg = Skin.GetConfig(id)
+    local mode = cfg and cfg.liquid and cfg.liquid.healthColor
+    if mode ~= "class" and mode ~= "classnpc" then return nil end
+    local isPlayer = readFlag(_G.UnitIsPlayer, unit)
+    if isPlayer == true then return Skin.ClassTint(unit) end
+    if isPlayer == false and id ~= "player" then
+        if mode == "class" then return Skin.TINTS.friendly end
+        return nil -- classnpc: NPC wie bisher nach Reaktion
+    end
+    return nil
+end
+
 local function healthTint(sk)
+    local special = Skin.HealthColorTint(sk.id, SPEC[sk.id].unit)
+    if special then return special end
     if sk.id == "player" then return Skin.TINTS.player end
     local u = SPEC[sk.id].unit
     if readFlag(_G.UnitIsUnit, u, "player") == true then return Skin.TINTS.player end
@@ -601,16 +682,22 @@ local function healthTint(sk)
     return Skin.TINTS[stance or "friendly"] or Skin.TINTS.friendly
 end
 
-local function powerTint(sk)
-    local u = SPEC[sk.id].unit
+--- Toenung einer Ressource nach PowerBarColor (Token oder Typnummer, beide lesbar oder nil); unbekannt => POWER_DEFAULT
+local function tintForPower(ptype, token)
     local c = Skin.POWER_DEFAULT
-    local ok, ptype, token = pcall(UnitPowerType, u)
     local pbc = _G.PowerBarColor
-    if ok and type(pbc) == "table" and not Compat.IsSecret(ptype) and not Compat.IsSecret(token) then
+    if type(pbc) == "table" and not Compat.IsSecret(ptype) and not Compat.IsSecret(token) then
         local e = (type(token) == "string" and pbc[token]) or (Compat.Num(ptype) and pbc[ptype])
         if type(e) == "table" and Compat.Num(e.r) and Compat.Num(e.g) and Compat.Num(e.b) then c = { e.r, e.g, e.b } end
     end
     return { tex = "mono", color = { math.min(1, c[1] * 1.1 + 0.05), math.min(1, c[2] * 1.1 + 0.05), math.min(1, c[3] * 1.1 + 0.05) } }
+end
+Skin.PowerTokenTint = tintForPower -- auch fuer AltMana.lua (Mana-Roehre in Gestalt)
+
+local function powerTint(sk)
+    local ok, ptype, token = pcall(UnitPowerType, SPEC[sk.id].unit)
+    if not ok then return tintForPower(nil, nil) end
+    return tintForPower(ptype, token)
 end
 
 --- Anzeigename: In Forever liefert UnitName (Vorname, Nachname) - dann "Vorname Nachname". In Retail ist die zweite
@@ -823,6 +910,10 @@ local function apply(id)
     -- Countdown bis zur Regeneration (LiquidFizz, Hotfix 1.1.3): ebenso nur die eigene Mana-Roehre
     if ns.LiquidFizz then
         ns.LiquidFizz.SetCountdown(sk.power, id == "player" and lq.regenCountdown == true, lq.regenSeconds ~= false)
+        -- 5-Sekunden-Regel: Darstellung (Ring/Toenung) und "nur bei Manakosten" (global)
+        ns.LiquidFizz.SetRegenStyle(sk.power, { ring = lq.regenRing ~= false, tint = lq.regenTint == true, glow = lq.regenGlow == true,
+            mode = lq.regenTintMode, gleam = lq.regenGleam ~= false })
+        ns.LiquidFizz.SetCostOnly(lq.regenCostOnly ~= false)
     end
     -- Staerke der Heil-Vorschau (Liquid.GHOST_STRENGTH, 1 = bisherige Optik): alle Rahmen
     Liquid.SetGhostStrength(sk.health, lq.healStrength)
@@ -929,6 +1020,18 @@ function Skin.Refresh()
     end
     if Skin.XP then -- Erfahrungsleiste (XP.lua) folgt dem Skin
         local ok, err = pcall(Skin.XP.Refresh, engaged())
+        if not ok then recordError(err) end
+    end
+    if Skin.AltMana then -- Mana-Roehre in Gestalt (AltMana.lua) haengt an der Spieler-Roehre
+        local ok, err = pcall(Skin.AltMana.Refresh, engaged())
+        if not ok then recordError(err) end
+    end
+    if Skin.Party then -- klassische Gruppenrahmen (Party.lua): eigener Schalter, eigene Sperre je Rahmengruppe
+        local ok, err = pcall(Skin.Party.Refresh, engaged())
+        if not ok then recordError(err) end
+    end
+    if Skin.Raid then -- Compact-Rahmen (Raid.lua): Gruppe im Schlachtzugstil und Schlachtzug, Schalter/Sperre je Rahmengruppe
+        local ok, err = pcall(Skin.Raid.Refresh, engaged())
         if not ok then recordError(err) end
     end
 end
@@ -1099,7 +1202,12 @@ end
 
 -- Fahrzeug: Spielerrahmen zurueck an Blizzard bzw. wieder skinnen
 onVehicle = function(unit)
-    if unit == "player" and active then C_Timer.After(0, function() pcall(apply, "player") end) end
+    if unit == "player" and active then
+        C_Timer.After(0, function()
+            pcall(apply, "player")
+            if Skin.AltMana then pcall(Skin.AltMana.Refresh, engaged()) end -- Mana-Roehre folgt dem Spielerrahmen
+        end)
+    end
 end
 for _, ev in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_UPDATE_RESTING" }) do
     Compat.TryOn(ev, function() queueReapply() end)
@@ -1220,6 +1328,9 @@ function Skin.Debug()
     if Skin.Deco then Skin.Deco.Debug() end
     if Skin.Portrait then Skin.Portrait.Debug() end
     if Skin.XP then Skin.XP.Debug() end
+    if Skin.AltMana then Skin.AltMana.Debug() end
+    if Skin.Party then Skin.Party.Debug() end
+    if Skin.Raid then Skin.Raid.Debug() end
     ns.Print("frames.driver active=%s errors=%d", yn(Style and Style.DriverActive and Style.DriverActive()), errorCount)
     for i, e in ipairs(errors) do ns.Print("frames.error.%d %s", i, (e:gsub("|", "||"))) end
 end

@@ -18,6 +18,10 @@
 -- st:SetKind("normal"|"elite"|"rare"|"rareelite"|"boss"), st:SetBackground("dark"|"light"|"world"), st:Test(wort), st:Refresh(),
 -- st:Show()/st:Hide() (Treiber an/aus), ns.Preview.TESTS_BY_PAGE[seite] = Liste der Test-Woerter. Die Buehne wird einmal gebaut und
 -- danach nur noch gezeigt/versteckt (Frames lassen sich im Client nicht freigeben; Destroy wuerde nur beim naechsten Oeffnen neu bauen).
+-- Reiter "group" (Gruppe & Raid, 1.2.0): statt des Rahmen-Nachbaus zeigt die Buehne das Mini-Raster aus ns.UnitFrameRaid.Preview
+-- (zwei Beispielgruppen in der Optik raid.look) und darunter eine zweite Buehne mit den Gruppenrahmen aus ns.UnitFrameParty.Preview
+-- (Portrait-Phiolen im Party-Stil); die rollende Spalte darunter (Umschalter, Schieber) ist dort ausgeblendet. Der Hintergrund
+-- (dunkel/hell/Spielwelt) gilt fuer beide Buehnen (obj:SetBackground), bei "Spielwelt" bekommt das Fenster zwei Loecher.
 -- Fasst keine Blizzard-Frames an; die Buehne zeigt nur eigene Beispielwerte, keine Secrets; im Kampf bedienbar.
 local _, ns = ...
 local Skin = ns.UnitFrameSkin
@@ -34,6 +38,9 @@ P.EXTRA = 280 -- Platz, den die Spalte dem Fenster zusaetzlich gibt (Rand, Rolll
 P.MIN_SCALE = 0.8 -- so stark darf das Fenster auf schmalen Bildschirmen schrumpfen, bevor die Spalte entfaellt
 local COL_H = 330
 local STAGE_H = 200
+local GRID_H = 256 -- Hoehe der Buehne im Reiter Gruppe & Raid (Mini-Raster: fuenf Kacheln je Gruppe ohne Gedraenge)
+local PARTY_H = 184 -- Hoehe der Gruppenrahmen-Vorschau darunter
+local PARTY_GAP = 16 -- Abstand zwischen beiden Buehnen (mehr als zweimal die Mulde)
 local RIGHT_PAD = 28 -- Abstand der Spalte zum rechten Fensterrand
 local HEAD_H = 24 -- Hoehe der Kopfzeile (Titel + Hintergrund-Wahl) ueber der Buehne
 P.INSET = 6 -- Breite der Mulde (Bronze-Rand aussen um die Buehne)
@@ -43,6 +50,7 @@ local BG_TEXT = { dark = "UI_PREVIEW_BG_DARK", light = "UI_PREVIEW_BG_LIGHT", wo
 -- Rahmen-Wahl der Reiter -> Bereich des Rahmen-Waehlers (Config.CurrentFrame); Allgemein und Profile haben keinen Waehler
 local AREA = { liquid = "liquid", portrait = "portrait", text = "text", font = "font" }
 local NO_PREVIEW = { profiles = true }
+local GRID_PAGE = { group = true } -- Reiter mit Mini-Raster (Raid.Preview) statt Rahmen-Nachbau
 
 local KINDS = {
     { value = "normal", text = "UI_PREVIEW_KIND_NORMAL" },
@@ -50,6 +58,7 @@ local KINDS = {
     { value = "rare", text = "UI_PREVIEW_KIND_RARE" },
     { value = "rareelite", text = "UI_PREVIEW_KIND_RAREELITE" },
     { value = "boss", text = "UI_PREVIEW_KIND_BOSS" },
+    { value = "player", text = "UI_PREVIEW_KIND_PLAYER" }, -- Spieler als Ziel (Klassenfarbe der Lebens-Roehre)
 }
 
 -- Zustand der Vorschau (gilt fuer die Sitzung): Pegel in Prozent, Ziel-Art, von Hand gewaehlter Rahmen (nil = dem Reiter folgen)
@@ -96,6 +105,9 @@ local function stageRect()
     return Config.WIDTH - RIGHT_PAD - P.COL_W, Config.CONTENT_TOP - HEAD_H
 end
 
+--- Hoehe der ersten Buehne: im Reiter Gruppe & Raid hoeher (Mini-Raster)
+local function stageHeight() return P.gridOn and GRID_H or STAGE_H end
+
 --- Rechtecke, die bei "Spielwelt" durchsichtig sein sollen (Fensterkoordinaten: links, oben, Breite, Hoehe; nach unten positiv):
 --- die Buehne (bei sichtbarer Spalte) und die Durchsicht-Felder der gezeigten Seite (def.holes(page) -> Liste { x, y, w, h } in
 --- Seitenkoordinaten, z. B. die Schriftmuster), um den Bildlauf verschoben und auf die Bildlauf-Flaeche geschnitten
@@ -103,7 +115,8 @@ function P.HoleRects(visible)
     local rects = {}
     if visible and P.holder then
         local x, y = stageRect()
-        rects[#rects + 1] = { x, -y, P.COL_W, STAGE_H }
+        rects[#rects + 1] = { x, -y, P.COL_W, stageHeight() }
+        if P.gridOn and P.partyHolder then rects[#rects + 1] = { x, -y + GRID_H + PARTY_GAP, P.COL_W, PARTY_H } end
     end
     local def = Config.current and Config.pages[Config.current]
     if def and def.holes and def.page and def.scroll then
@@ -199,6 +212,9 @@ function P.SetBackground(value)
     end
     local mode = P.GetBackground()
     call("SetBackground", mode)
+    for _, g in ipairs({ P.grid or false, P.partyGrid or false }) do
+        if g and type(g.SetBackground) == "function" then xpcall(g.SetBackground, geterrorhandler(), g, mode) end
+    end
     paintChips(P.bgButtons, mode)
     local id = Config.current
     paintHole(id ~= nil and not NO_PREVIEW[id])
@@ -292,6 +308,14 @@ function P.Build(frame)
     end
     holder:Hide()
     P.holder = holder
+    -- zweite Buehne unter der ersten (nur im Reiter Gruppe & Raid): Gruppenrahmen
+    local pholder = CreateFrame("Frame", nil, frame)
+    pholder:SetSize(P.COL_W, PARTY_H)
+    pholder:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -PARTY_GAP)
+    P.partyInset = W.Slice9(pholder, "inset", P.INSET, "ARTWORK", 0, pholder, { outside = true })
+    for _, tx in ipairs(P.partyInset) do W.NoSnap(tx) end
+    pholder:Hide()
+    P.partyHolder = pholder
     local ok, stage = xpcall(Preview.New, geterrorhandler(), holder)
     if not ok or type(stage) ~= "table" then
         P.holder = nil
@@ -426,12 +450,53 @@ function P.Paint()
     P.slXp:SetActive(shown == "player" or P.page == "text")
 end
 
+--- Mini-Raster (Raid.Preview) auf der Buehne zeigen/verbergen
+local function syncGrid(on)
+    local R, Pt = ns.UnitFrameRaid, ns.UnitFrameParty
+    if on and P.holder and R and type(R.Preview) == "function" and not P.grid then
+        local ok, g = xpcall(R.Preview, geterrorhandler(), P.holder)
+        if ok and type(g) == "table" then P.grid = g end
+    end
+    if on and P.partyHolder and Pt and type(Pt.Preview) == "function" and not P.partyGrid then
+        local ok, g = xpcall(Pt.Preview, geterrorhandler(), P.partyHolder)
+        if ok and type(g) == "table" then P.partyGrid = g end
+    end
+    if not P.grid then return false end
+    P.gridOn = on
+    if P.holder then P.holder:SetHeight(on and GRID_H or STAGE_H) end
+    if P.partyHolder then P.partyHolder:SetShown(on and P.partyGrid ~= nil) end
+    local mode = P.GetBackground()
+    for _, g in ipairs({ P.grid, P.partyGrid or false }) do
+        if g then
+            if type(g.SetBackground) == "function" then xpcall(g.SetBackground, geterrorhandler(), g, mode) end
+            if on then xpcall(g.Show, geterrorhandler(), g) else xpcall(g.Hide, geterrorhandler(), g) end
+        end
+    end
+    return on
+end
+
 --- Spalte und Buehne an den Zustand des Fensters anpassen (aus Config.Refresh: Reiterwechsel, Rahmen-Wahl, Oeffnen). Idempotent.
 function P.Sync()
     local frame = Config.frame
     if not (P.scroll and frame) then return end
     local id = Config.current
     local visible = id ~= nil and not NO_PREVIEW[id]
+    -- Reiter Gruppe & Raid immer; Reiter Schrift auf Wunsch (P.fontGrid, Haken im Abschnitt "Namen in Gruppe & Raid")
+    local grid = visible and (GRID_PAGE[id] == true or (id == "font" and P.fontGrid == true)) and frame:IsShown() == true
+    if syncGrid(grid) then -- Mini-Raster statt Rahmen-Nachbau: Kern aus, Spalte darunter aus
+        P.scroll:Hide()
+        P.divider:Show()
+        P.head:Show()
+        if P.holder then P.holder:Show() end
+        for _, b in pairs(P.bgButtons) do b:Show() end
+        paintHole(true)
+        if P.active then
+            P.active = false
+            call("Hide")
+        end
+        P.page = id
+        return
+    end
     P.scroll:SetShown(visible)
     P.divider:SetShown(visible)
     P.head:SetShown(visible)
@@ -478,6 +543,7 @@ end
 
 --- Fenster schliesst: Buehne und Treiber aus
 function P.OnClose()
+    if P.gridOn then syncGrid(false) end
     if P.active then
         P.active = false
         call("Hide")

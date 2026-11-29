@@ -526,6 +526,7 @@ function Deco.Build(sk)
     -- Ring mit Aufnahmen: im Ring-Frame neben uf-ring (gleiche Ebene ueber den Roehren, Zier-Hinterlage darunter)
     if Skin.SOCKET.ids[sk.id] then sk.socket = newTex(sk.ringFrame, "ARTWORK", Skin.SOCKET.path) end
     buildPvp(sk)
+    if Skin.Combat then safe(Skin.Combat.Build, sk) end -- Kampf-Schimmer (Combat.lua, nur Spieler)
     if sk.id ~= "target" then return end
     buildTarget(sk)
     if not sk.preview then buildAuras(sk) end -- Vorschau: keine Auren (der Container zeigte die des echten Ziels)
@@ -641,6 +642,7 @@ end
 
 function Deco.Layout(sk)
     layoutPvp(sk)
+    if Skin.Combat then safe(Skin.Combat.Layout, sk) end
     if sk.id == "target" and sk.zBack then layoutTarget(sk) end
     if sk.auras then safe(layoutAuras, sk) end
     sk.endsTries = 0
@@ -978,6 +980,7 @@ Deco.RefreshPvp = function(sk) if sk and sk.applied then safe(refreshPvp, sk) en
 
 function Deco.Refresh(sk)
     safe(refreshPvp, sk)
+    if Skin.Combat then safe(Skin.Combat.Refresh, sk) end
     if sk.id ~= "target" or not sk.zBack then return end
     refreshTarget(sk)
     if sk.preview then
@@ -1014,6 +1017,7 @@ function Deco.Remove(sk)
         if sk[key] then Liquid.SetOpenEnd(sk[key], nil) end
     end
     if sk.socket then showSocket(sk, false) end
+    if Skin.Combat then safe(Skin.Combat.Remove, sk) end
     showShield(sk, false)
     if sk.pvpSock then
         sk.pvpSock:Hide()

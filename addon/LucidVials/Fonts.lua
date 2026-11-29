@@ -266,6 +266,7 @@ end
 local function applySpec(fs, spec, size)
     if type(fs) ~= "table" or type(fs.SetFont) ~= "function" then return false end
     local flags = FLAGS[spec.outline] or ""
+    if spec.mono == true then flags = flags ~= "" and (flags .. ",MONOCHROME") or "MONOCHROME" end -- Monochrom (ohne Glaettung)
     local path = Fonts.Resolve(spec.face)
     local used
     if trySetFont(fs, path, size, flags) then
@@ -284,12 +285,26 @@ end
 
 --- Schrift, Groesse, Kontur und Schatten eines Textelements auf einen FontString anwenden. frameId: "player"|"target"|"tot"|"xp"
 --- oder nil (fuer alle). autoSize: Groesse, wenn das Element auf Auto steht (heutige Groesse des Aufrufers).
-function Fonts.Apply(fs, element, frameId, autoSize)
+function Fonts.Apply(fs, element, frameId, autoSize, mono)
     local spec = Fonts.Spec(element, frameId)
     if not spec then return false end
+    spec.mono = mono == true
     local size = spec.size
     if size == 0 then size = tonumber(autoSize) or Fonts.AUTO_SIZE[element] end
     return applySpec(fs, spec, size)
+end
+
+--- Schrift nach einer fertigen Einstellung { face, outline, shadow, mono } mit fester Groesse (Namen der Raid-Kacheln); ungueltige
+--- Felder fallen auf die Standard-Optik zurueck
+function Fonts.ApplySpec(fs, spec, size)
+    local d = defaultSpec()
+    if type(spec) == "table" then
+        if Fonts.ValidName(spec.face) then d.face = spec.face end
+        if type(spec.outline) == "string" and FLAGS[spec.outline] then d.outline = spec.outline end
+        if type(spec.shadow) == "boolean" then d.shadow = spec.shadow end
+        d.mono = spec.mono == true
+    end
+    return applySpec(fs, d, size)
 end
 
 --- Feste Standard-Optik (Marcellus, ohne Kontur, Tintenschatten) fuer Texte ohne eigene Einstellung (Aura-Zaehler, Stufe im Stein)

@@ -116,8 +116,24 @@ Config.RegisterPage("text", {
         if page.note.SetJustifyH then page.note:SetJustifyH("LEFT") end
         page.note:SetText(L.UI_TEXT_NOTE)
 
+        local ho = W.Header(page, L.UI_TEXT_HEAD_MORE, 740)
+        ho:SetPoint("TOPLEFT", 0, -332)
+        page.more = {
+            deadText = W.CheckAt(page, L.UI_TEXT_DEAD, L.UI_TEXT_DEAD_TIP, 0, -358,
+                function(v) Tab.Set(page, "text.deadText", v) end),
+        }
+        page.more.totNumbers = W.CheckAt(page, L.UI_TEXT_TOT, L.UI_TEXT_TOT_TIP, 370, -358,
+            function(v) Tab.Set(page, "text.totNumbers", v) end)
+        page.more.deadText:SetDefault("text.deadText")
+        page.more.totNumbers:SetDefault("text.totNumbers")
+        page.moreNote = W.Text(page, "GameFontHighlightSmall", C.muted)
+        page.moreNote:SetPoint("TOPLEFT", 4, -358)
+        page.moreNote:SetWidth(740)
+        if page.moreNote.SetJustifyH then page.moreNote:SetJustifyH("LEFT") end
+        page.moreNote:SetText(L.UI_TEXT_MORE_NOTE)
+
         page.status = W.Text(page, "GameFontNormalSmall", C.muted)
-        page.status:SetPoint("TOPLEFT", 164, -350)
+        page.status:SetPoint("TOPLEFT", 164, -440)
         page.status:SetWidth(576)
         if page.status.SetJustifyH then page.status:SetJustifyH("LEFT") end
     end,
@@ -146,6 +162,12 @@ Config.RegisterPage("text", {
             cb:SetShown(all)
         end
         page.xpNote:SetShown(not all)
+        for k, cb in pairs(page.more) do -- globale Optionen: nur unter "Fuer alle Rahmen"
+            cb:SetValue(cfg[k])
+            cb:SetActive(all)
+            cb:SetShown(all)
+        end
+        page.moreNote:SetShown(not all)
     end,
     -- Fenster schliesst: ein laufender Zahlen-Test (Vorschau-Spalte) endet
     onClose = function() Text.StopTest() end,
