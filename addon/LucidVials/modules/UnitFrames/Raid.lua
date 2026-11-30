@@ -36,7 +36,7 @@
 --   sondern an einem eigenen Holder (Kind von UIParent), per SetAllPoints an den Compact-Rahmen geankert, eine Ebenen-Schicht
 --   darunter; Massstab nachgebildet. Pool eigener Kachel-Objekte (POOL_LIMIT), im Kampf nur zugeordnet (CREATE_IN_COMBAT).
 --   Blizzard-Teile nur per SetAlpha(0) (Skin.HideRegion); kein SetPoint/SetSize/Show/Hide an Blizzard-Frames.
--- Optik je Rahmengruppe (raidparty.look, raid.look; Standard lite): full = Schwappen, lite = kein Schwappen + Takt LITE_STEP,
+-- Optik je Rahmengruppe (raidparty.look, raid.look; Standard lite): full = Schwappen + Effekte, lite = Schwappen ohne Effekte/Glutspur + Takt LITE_STEP,
 --   static = kein Treiber. Kosten: Liquid.GroupStats("raid") und die Zeit in unseren Hooks in /vials debug.
 -- Profil: frames.raidparty/frames.raid (Standard aus), Kachel-Einstellungen unter raid.* / raidparty.* (Schema.TILE_DEFAULT).
 -- /vials test raid [n] zeigt n Beispielkacheln (40er-Raster, Rollen, tot/offline/Geist/ausser Reichweite, simulierte Debuffs);
@@ -762,7 +762,8 @@ local function applyLook(sk, lq, look)
     for _, lb in ipairs({ e.health, e.power }) do
         Liquid.SetFrameEvery(lb, every, e.bucket)
         Liquid.SetCap(lb, cfgT.pistonOn, cfgT.pistonSize)
-        Liquid.SetSloshEnabled(lb, look == "full")
+        Liquid.SetFillHeight(lb, cfgT.fillHeight) -- Fuellhoehe (Anhang A): air = wie bisher | thin | full; nur diese Kachel-Roehren
+        Liquid.SetSloshEnabled(lb, look ~= "static") -- voll und leicht schwappen (leicht: sparsamer Takt), statisch steht still
         Liquid.SetStepEvery(lb, look == "lite" and Raid.LITE_STEP or nil)
         if lb ~= e.health then Liquid.SetFx(lb, nil, false, false) end
     end
@@ -770,10 +771,16 @@ local function applyLook(sk, lq, look)
     -- die Optiken ohne Effekte), nur mit den Optionen <gruppe>.hitFx/healFx; Kacheln der Mini-Vorschau und Testkacheln mit Zustand
     -- tot/offline/Geist ohne. Testkacheln: Rolle "raid-test" (Ausloeser aus der Testwertfolge), echte: "raid-health" an ihrer Einheit.
     local state = sk.testState
-    local fxOk = look == "full" and not Raid.perfLook and not sk.preview and state ~= "dead" and state ~= "offline" and state ~= "ghost"
+    local calm = state == "dead" or state == "offline" or state == "ghost" -- tot/offline/Geist: weder Effekte noch Glut-/Heiler-Spur
+    local fxOk = look == "full" and not Raid.perfLook and not sk.preview and not calm
     Liquid.SetFxGroup(e.health, sk.test and "raid-test" or "raid-health", fxOk and cfgT.hitFx ~= false, fxOk and cfgT.healFx ~= false,
         not sk.test and sk.unit or nil)
-    Liquid.SetOptions(e.health, lq.smooth, lq.trail and look == "full")
+    -- Schadensspur (kurze Glutspur): nur Optik "voll", Option liquid.trail und <gruppe>.trailFx (einzeln abschaltbar, unabhaengig von hitFx)
+    Liquid.SetOptions(e.health, lq.smooth, lq.trail and look == "full" and cfgT.trailFx ~= false and not calm)
+    -- Heiler-Spur (Delta 1.2.2): rote Spur im leeren Teil, bei "voll" und "leicht" (nicht "statisch", nicht in der Mini-Vorschau, nicht
+    -- waehrend /vials perf raid); ersetzt die kurze Glutspur dieser Roehre. Optionen <gruppe>.healerTrail / .healerTrailHold.
+    Liquid.SetHealerTrail(e.health, cfgT.healerTrail == true and look ~= "static" and not sk.preview and not sk.vertical
+        and not Raid.perfLook and not calm and state ~= "far", cfgT.healerTrailHold)
     Liquid.SetOptions(e.power, lq.smooth, false)
     if e.vh then
         e.vh.still = e.still

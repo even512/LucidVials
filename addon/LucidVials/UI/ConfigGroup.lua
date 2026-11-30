@@ -35,10 +35,17 @@ Group.TILE_FONT_H = 48 -- Zeile mit dem Schriftgroessen-Regler
 Group.FONT_AUTO = 6 -- Reglerstellung ganz links = "Auto" (Schema: fontSize 0)
 Group.ANIM_EVERY = { { 1, "UI_ANIM_EVERY_1" }, { 2, "UI_ANIM_EVERY_2" }, { 3, "UI_ANIM_EVERY_3" } }
 Group.ROLE_PCT = { 50, 120, 5 } -- Schieber Rollen-Plakette in Prozent (Schema: roleSize 0.5..1.2): von, bis, Schritt
--- Treffer-/Heil-Effekte (Delta Effekte Gruppe & Raid): eine Zeile mit zwei Schaltern am Ende jedes Blocks (<gruppe>.hitFx/.healFx)
+-- Treffer-/Heil-Effekte (Delta Effekte Gruppe & Raid) und Schadensspur: eine Zeile mit drei Schaltern am Ende jedes Blocks (<gruppe>.hitFx/.healFx)
 Group.FX_HEIGHT = 30
-Group.FX_CHECKS = { { "hitFx", "UI_GROUP_HITFX", "UI_GROUP_HITFX_TIP" }, { "healFx", "UI_GROUP_HEALFX", "UI_GROUP_HEALFX_TIP" } }
-Group.TILE_HEIGHT = 82 + 2 * Group.TILE_ROW_H + 2 * Group.TILE_FONT_H -- eine Zeile mehr: Kolben an/aus und Breite
+Group.FX_CHECKS = { { "hitFx", "UI_GROUP_HITFX", "UI_GROUP_HITFX_TIP" }, { "healFx", "UI_GROUP_HEALFX", "UI_GROUP_HEALFX_TIP" },
+    { "trailFx", "UI_GROUP_TRAILFX", "UI_GROUP_TRAILFX_TIP" } } -- trailFx: die kurze Schadensspur, getrennt von den Treffer-Effekten
+-- Heiler-Spur (Delta 1.2.2): Zeile mit Schalter (<gruppe>.healerTrail) und Regler Haltezeit (<gruppe>.healerTrailHold, 1..5 s) unter den Effekt-Schaltern
+Group.HEAL_HEIGHT = 48
+Group.HEAL_HOLD = { 1, 5, 1 }
+-- Fuellhoehe der Kacheln (Anhang A Heiler-Spur-Delta): Auswahlliste <gruppe>.fillHeight in einer eigenen Zeile unter dem Kolben
+Group.FILL_CHOICE = { "fillHeight", "UI_TILE_FILL", "UI_TILE_FILL_TIP", { { "air", "UI_TILE_FILL_AIR" }, { "thin", "UI_TILE_FILL_THIN" },
+    { "full", "UI_TILE_FILL_FULL" } } }
+Group.TILE_HEIGHT = 82 + 3 * Group.TILE_ROW_H + 2 * Group.TILE_FONT_H -- Zeile Kolben an/aus und Breite, Zeile Fuellhoehe
 Group.PISTON_PCT = { 25, 100, 5 } -- Breite des Kolbens in Prozent der vollen Kolbenbreite (Schema pistonSize 0.25..1)
 -- Rahmengruppen in Reihenfolge: Schluessel (Feldnamen page.<key>, page.<key>Look, page.<key>Note) und Texte
 Group.BLOCKS = {
@@ -114,6 +121,18 @@ local function buildTile(page, key, y)
         Group.PISTON_PCT[3], rolePct, function(v) set(page, key .. ".pistonSize", v / 100) end)
     ps:SetDefault(key .. ".pistonSize", roleToUi)
     page[key .. "_pistonSize"] = ps
+    -- Fuellhoehe: wie viel Luft ueber der Fluessigkeit bleibt (Auswahlliste, Standard "Mit Luftschicht" = bisherige Optik)
+    local fd = Group.FILL_CHOICE
+    local row4 = row3 - 34
+    W.Label(page, L[fd[2]], 4, row4 - 8)
+    local fdd = W.Dropdown(page, 200, function(v) set(page, key .. "." .. fd[1], v) end)
+    fdd:SetPoint("TOPLEFT", 104, row4)
+    local fopts = {}
+    for _, v in ipairs(fd[4]) do fopts[#fopts + 1] = { value = v[1], text = L[v[2]] } end
+    fdd:SetOptions(fopts)
+    fdd:SetDefault(key .. "." .. fd[1])
+    W.Tooltip(fdd, function() return L[fd[2]], L[fd[3]] end)
+    page[key .. "_" .. fd[1]] = fdd
 end
 
 --- Zeile der Effekt-Schalter ab y (negativ); Feldnamen page.<gruppe>_hitFx / page.<gruppe>_healFx
@@ -124,6 +143,17 @@ local function buildFx(page, key, y)
         cb:SetDefault(key .. "." .. field)
         page[key .. "_" .. field] = cb
     end
+end
+
+--- Zeile der Heiler-Spur ab y (negativ); Feldnamen page.<gruppe>_healerTrail / page.<gruppe>_healerTrailHold
+local function buildHealer(page, key, y)
+    local cb = W.CheckAt(page, L.UI_GROUP_HEALER, L.UI_GROUP_HEALER_TIP, 0, y, function(v) set(page, key .. ".healerTrail", v) end)
+    cb:SetDefault(key .. ".healerTrail")
+    page[key .. "_healerTrail"] = cb
+    local hs = W.SliderAt(page, L.UI_GROUP_HEALER_HOLD, L.UI_GROUP_HEALER_HOLD_TIP, 370, y, Group.HEAL_HOLD[1], Group.HEAL_HOLD[2],
+        Group.HEAL_HOLD[3], function(v) return L.UI_GROUP_HEALER_SECS:format(v) end, function(v) set(page, key .. ".healerTrailHold", v) end)
+    hs:SetDefault(key .. ".healerTrailHold")
+    page[key .. "_healerTrailHold"] = hs
 end
 
 --- Block einer Rahmengruppe ab y (negativ) bauen; liefert die Hoehe
@@ -165,12 +195,14 @@ local function buildBlock(page, b, y)
         W.Tooltip(ae, function() return L.UI_ANIM_EVERY, L.UI_ANIM_EVERY_TIP end)
         page.party_animEvery = ae
         buildFx(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT)
-        return Group.HEIGHT + Group.PARTS_HEIGHT + Group.FX_HEIGHT
+        buildHealer(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT - Group.FX_HEIGHT)
+        return Group.HEIGHT + Group.PARTS_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT
     end
     if Group.IsTile(key) then
         buildTile(page, key, y)
         buildFx(page, key, y - Group.TILE_HEIGHT)
-        return Group.TILE_HEIGHT + Group.FX_HEIGHT
+        buildHealer(page, key, y - Group.TILE_HEIGHT - Group.FX_HEIGHT)
+        return Group.TILE_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT
     end
     return Group.HEIGHT
 end
@@ -208,6 +240,13 @@ function Group.Refresh(page)
         for _, def in ipairs(Group.FX_CHECKS) do
             page[key .. "_" .. def[1]]:SetValue(not (type(cfg[key]) == "table" and cfg[key][def[1]] == false))
         end
+        do -- Heiler-Spur: Schalter und Haltezeit (der Regler ruht, solange die Spur aus ist)
+            local c = type(cfg[key]) == "table" and cfg[key] or {}
+            local D = ns.UnitFrameSchema or {}
+            page[key .. "_healerTrail"]:SetValue(c.healerTrail == true)
+            page[key .. "_healerTrailHold"]:SetValue(c.healerTrailHold or D.HEALER_HOLD_DEFAULT or 2)
+            page[key .. "_healerTrailHold"]:SetActive(c.healerTrail == true)
+        end
         if key == "party" then
             for _, def in ipairs(Group.PARTY_PARTS) do
                 page["party_" .. def[1]]:SetValue(not (type(cfg.party) == "table" and cfg.party[def[1]] == false))
@@ -225,6 +264,7 @@ function Group.Refresh(page)
             page[key .. "_pistonOn"]:SetValue(c.pistonOn ~= false)
             page[key .. "_pistonSize"]:SetValue(roleToUi(c.pistonSize or D.pistonSize))
             page[key .. "_pistonSize"]:SetActive(c.pistonOn ~= false)
+            page[key .. "_fillHeight"]:SetValue(c.fillHeight or D.fillHeight)
         end
         local blocker = nil
         if not global then blocker = Skin.Conflict(key) end
@@ -242,7 +282,7 @@ end
 Config.RegisterPage("group", {
     label = "UI_TAB_GROUP",
     order = 60,
-    height = 24 + Group.HEIGHT + Group.PARTS_HEIGHT + 2 * Group.TILE_HEIGHT + 3 * Group.FX_HEIGHT + 250, -- Bloecke, Hinweise, Tests
+    height = 24 + Group.HEIGHT + Group.PARTS_HEIGHT + 2 * Group.TILE_HEIGHT + 3 * (Group.FX_HEIGHT + Group.HEAL_HEIGHT) + 250, -- Bloecke, Hinweise, Tests
     build = function(page)
         page.blockNote = W.Note(page, 4, -4, 740, "GameFontNormalSmall", C.warn)
         local used = Group.Build(page, -24)

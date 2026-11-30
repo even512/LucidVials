@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.2
+
+- New option "Healer trail" per frame group on the "Party & Raid" tab (off by default): health a member has just lost stays as a dark red liquid in the empty part of the tube (same texture and glass look as the fill, slightly translucent) and then drains away slowly, so you can see at a glance who is taking a lot of damage. More damage before it has drained makes the trail grow, healing shortens it from below. The hold time (1-5 seconds) can be set. Works with the Full and Light look and replaces the short glowing trail of these tubes.
+- New option "Fill height" for raid frames on the "Party & Raid" tab: choose how much air stays above the liquid. "Thin air layer" or "Filled to the top" make full tiles read as full at a glance; bubbles, flow and the piston stay. The default is unchanged.
+- The Light look of party and raid frames now lets the liquid slosh like the Full look, at a reduced update rate. It still shows no hit or heal effects and no glowing damage trail, which keeps large raids cheap.
+- New option "Damage trail" per frame group (on by default) next to the hit and heal effects: turns the short glowing damage trail of the tubes on or off on its own. The hit effects tooltip no longer mentions it.
+- Fixed: after switching a frame group from Full to Light, the last slices of the liquid could stay raised near the end of the fill and show as lighter blocks (also in the preview). They now lie flat again.
+
 ## 1.2.1
 
 - Party and raid frames now show hit and heal effects like your own frame: a flash, sparks and a damage trail when a member takes damage, a streak of light and sparkles when they are healed. Two new options per frame group (Hit effects, Heal effects) on the "Party & Raid" tab, on by default; they only work with the Full look.

@@ -215,7 +215,7 @@ local IMMEDIATE, EXP
 local interpBroken = false -- SetValue mit zweitem Argument warf einmal: ab dann ohne
 
 local applySlosh, layoutPiston, createChamber -- unten definiert (Layout/Create brauchen sie)
-local MASK_KEYS = { "backMask", "trailMask", "fillMask", "topMask", "glowMask" }
+local MASK_KEYS = { "backMask", "trailMask", "fillMask", "topMask", "glowMask", "hotMask" }
 local WHITE_RES = { 1, 1, 1 }
 
 local function now() return type(GetTime) == "function" and GetTime() or 0 end
@@ -809,6 +809,7 @@ function Liquid.Layout(lb, region, level, fallbackW, fallbackH)
         lb.glowIn:SetPoint("BOTTOMLEFT", lb.barTex or root, "BOTTOMRIGHT", 0, 0)
         lb.glowIn:SetWidth(math.max(1, Liquid.EMBER.fadeIn * h))
     end
+    if lb.hot then ns.LiquidHeal.Layout(lb) end -- Heiler-Spur (LiquidHeal.lua): Clip am Fuellungsende, Flaeche am Anker, Maske
     if lb.fillMask then under(lb.fillMask) end
     if lb.topMask then under(lb.topMask) end
     for _, m in ipairs({ lb.coverEnd, lb.rimEnd }) do if m then under(m) end end
@@ -869,6 +870,7 @@ function Liquid.SetLevel(lb, level)
     lb.fill:SetFrameLevel(level + 1)
     lb.fillIn:SetFrameLevel(level + 1)
     lb.glow:SetFrameLevel(level + 2)
+    if lb.hot then lb.hot:SetFrameLevel(level + 2) end
     lb.top:SetFrameLevel(level + 3)
     if lb.res then lb.res.clip:SetFrameLevel(level) end
     if lb.ghost then lb.ghost.clip:SetFrameLevel(level) end
@@ -1328,10 +1330,11 @@ local function pistonTail(lb, t, dt, len, h, w, P, f, ruckOn, moving, e)
     -- Scheiben ganz hinter dem Fuellungsende (Kammer-Clip) sind unsichtbar: Rand von mindestens 3 Scheiben bzw. 1/4 Breite, falls die
     -- Fuellung im selben Bild waechst; sie werden aktualisiert, sobald sie in den Rand ruecken (Zwischenspeicher weicht dann ab)
     local last = nsl
-    if len < w then
+    if len < w and not lb.flatAll then
         local lim = len + math.max(3 * sw, 0.25 * w)
         last = math.min(nsl, math.floor(lim / sw) + 1)
     end
+    lb.flatAll = nil
     local vtx, gradOK = lb.vtx, lb.gradOK
     local airS, glowS, glowC = lb.airS, lb.glowS, lb.glowC
     local yLc, yRc, gcc = tc.yL, tc.yR, tc.gc
@@ -1470,7 +1473,7 @@ local function stepPistonRef(lb, t)
     -- Kaustik laeuft weiter (Koerper und Blaeschen in Liquid.Step), die Scheiben werden einmal flach gelegt
     if lb.waveOff then
         lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (P.causticTile * h * 2), t * 0.017, t * 0.017 + 1 / P.causticTile)
-        if not lb.pDirty then return end
+        if not (lb.pDirty or lb.wetOn) then return end -- wetOn: die Naesse klingt noch ab (sonst bliebe der Film stehen)
         lb.caustic:SetAlpha(P.caustic)
     end
     local live = not lb.waveOff
@@ -1563,7 +1566,7 @@ local function stepPiston(lb, t)
         if not lb.animOn then
             lb.caustic:SetTexCoord(t * 0.031, t * 0.031 + w / (P.causticTile * h * 2), t * 0.017, t * 0.017 + 1 / P.causticTile)
         end
-        if not lb.pDirty then return end
+        if not (lb.pDirty or lb.wetOn) then return end -- wetOn: die Naesse klingt noch ab (sonst bliebe der Film stehen)
         if lb.cauA ~= P.caustic then lb.cauA = P.caustic; lb.caustic:SetAlpha(P.caustic) end
     end
     local live = not lb.waveOff
@@ -1728,6 +1731,7 @@ function Liquid.SetSloshEnabled(lb, on)
         if not on then
             lb.field = ns.LiquidWave.New(lb.PP.nodes)
             lb.ruck, lb.ruckV, lb.lenPx = 0, 0, nil
+            lb.flatAll = true -- einmal ALLE Scheiben flach legen: die hinter dem Fuellungsende behielten sonst ihren Wellenstand (pistonTail)
         end
         lb.pT, lb.pDirty = nil, true
     end
@@ -1773,13 +1777,27 @@ local function mode(lb)
     return IMMEDIATE
 end
 
---- Gleiten an/aus, Spur an/aus
+--- Gleit-Modus dieser Roehre (Enum-Wert oder nil) bzw. "sofort" (fuer die Heiler-Spur, LiquidHeal.lua)
+function Liquid.GlideMode(lb) return mode(lb) end
+function Liquid.ImmediateMode()
+    if IMMEDIATE == nil then readEnum() end
+    return IMMEDIATE
+end
+
+--- Gleiten an/aus, Spur an/aus. Mit Heiler-Spur (Liquid.SetHealerTrail) ruht die kurze Glutspur dieser Roehre (kein Doppel), der
+--- Anker (lb.trail) bleibt sichtbar im Baum.
 function Liquid.SetOptions(lb, smooth, trail)
     lb.smooth = smooth ~= false
     lb.trailOn = trail ~= false
-    lb.trail:SetShown(lb.trailOn)
-    lb.glow:SetShown(lb.trailOn)
-    if not lb.trailOn then setTrailAlpha(lb, 0) end
+    lb.trail:SetShown(lb.trailOn or lb.htOn == true)
+    lb.glow:SetShown(lb.trailOn and not lb.htOn)
+    if not lb.trailOn or lb.htOn then setTrailAlpha(lb, 0) end
+end
+
+--- Heiler-Spur der Roehre (Delta 1.2.2, nur Gruppen-/Raidroehren): on = verlorenes Leben bleibt als rote Spur stehen, hold = Haltezeit
+--- in s (1..5), danach fliesst sie ab. Nach SetOptions aufrufen (beide setzen ihre Teile unabhaengig von der Reihenfolge).
+function Liquid.SetHealerTrail(lb, on, hold)
+    ns.LiquidHeal.Configure(lb, on == true, hold)
 end
 
 --- Maximum setzen (secret erlaubt, wird nur durchgereicht)
@@ -1787,6 +1805,7 @@ function Liquid.SetMax(lb, maxValue)
     local ok = setRange(lb.bar, maxValue)
     setRange(lb.trail, maxValue)
     lb.lastMax = maxValue -- nur gemerkt (secret erlaubt), fuer /vials test treffer
+    if lb.htOn then ns.LiquidHeal.OnMax(lb, maxValue) end
     if lb.fx then ns.LiquidFx.OnMax(lb, maxValue) end
     return ok
 end
@@ -1794,9 +1813,12 @@ end
 --- Neuer Wert (secret erlaubt): Fluessigkeit gleitet sofort, die Spur folgt TRAIL.delay s spaeter mit demselben Wert.
 function Liquid.SetValue(lb, value)
     local ok = setValue(lb.bar, value, mode(lb))
+    if lb.htOn then ns.LiquidHeal.OnValue(lb, value) end -- vor dem Merken: lb.lastValue ist noch der vorherige Wert
     lb.lastValue = value -- nur gemerkt (secret erlaubt)
+    lb.valueSet = true
     if lb.fx then ns.LiquidFx.OnValue(lb, value, mode(lb)) end
-    if lb.trailOn and lb.lite then
+    if lb.htOn then -- Heiler-Spur: der Anker (lb.trail) wird von LiquidHeal gefuehrt, keine verzoegerte Glutspur
+    elseif lb.trailOn and lb.lite then
         -- Plaketten: sammelnde Spur - hoechstens ein offener Timer je Roehre; er zieht die Spur auf den NEUESTEN Wert nach
         -- (viele Treffer auf viele Gegner erzeugen sonst eine Timer-Flut). lb.trailNext nur gemerkt (secret erlaubt).
         lb.trailNext = value
@@ -1837,6 +1859,7 @@ function Liquid.Snap(lb)
     lb.epoch = lb.epoch + 1
     lb.trailAt, lb.trailShown = nil, nil
     setTrailAlpha(lb, 0)
+    if lb.htOn then ns.LiquidHeal.OnSnap(lb) end
     if lb.fx then ns.LiquidFx.OnSnap(lb) end
 end
 
@@ -1845,6 +1868,7 @@ function Liquid.SnapMax(lb, maxValue)
     setRange(lb.bar, maxValue)
     setRange(lb.trail, maxValue)
     lb.lastMax = maxValue
+    if lb.htOn then ns.LiquidHeal.OnMax(lb, maxValue) end
     if lb.fx then ns.LiquidFx.OnMax(lb, maxValue) end
 end
 
@@ -1853,12 +1877,15 @@ function Liquid.SnapValue(lb, value)
     setValue(lb.bar, value, IMMEDIATE)
     setValue(lb.trail, value, IMMEDIATE)
     lb.lastValue = value
+    lb.valueSet = true
+    if lb.htOn then ns.LiquidHeal.OnSnapValue(lb, value) end
     if lb.fx then ns.LiquidFx.OnSnapValue(lb, value) end
 end
 
 --- /vials test treffer: die Schadensspur zeigt kurz den ganzen leeren Teil als verloren (Glut/Abbrand sichtbar), dann
 --- zieht sie wie nach einem echten Treffer auf den aktuellen Wert nach. Werte nur durchgereicht.
 function Liquid.TestLoss(lb)
+    if lb.htOn then return ns.LiquidHeal.TestLoss(lb) end -- Heiler-Spur: der ganze leere Teil als rote Spur, dann Abfliessen
     if not (lb.trailOn and lb.lastMax ~= nil and lb.lastValue ~= nil) then return false end
     local epoch, value = lb.epoch, lb.lastValue
     setValue(lb.trail, lb.lastMax, IMMEDIATE)
@@ -1933,6 +1960,7 @@ end
 function Liquid.Hide(lb)
     lb.active = false
     lb.epoch = lb.epoch + 1
+    if lb.htState then ns.LiquidHeal.Reset(lb) end -- keine Spur aus der Vergangenheit, wenn die Roehre wieder erscheint
     lb.root:Hide()
     local P = ns.LiquidPhysics
     if P and P.Idle and not Liquid.AnyVisible() then P.Idle() end
@@ -2096,7 +2124,7 @@ function Liquid.LayoutHealGhost(lb)
     local g = lb.ghost
     if not g then return end
     local P, h, w, root = Liquid.PISTON, lb.h or 10, lb.w or 100, lb.root
-    local top = lb.style == "piston" and P.gap * h or 0
+    local top = lb.style == "piston" and (lb.fillGap or P.gap) * h or 0 -- fillGap: Raid-Kacheln mit eigener Fuellhoehe (SetFillHeight)
     g.body:ClearAllPoints()
     g.body:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -top)
     g.body:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 0, 0)
@@ -2556,6 +2584,33 @@ function Liquid.SetCap(lb, on, scale)
     end
 end
 
+--- Fuellhoehe der Raid-Kacheln (Anhang A Heiler-Spur-Delta, nur Roehren mit opts.lite): Luftspalt ueber der Fluessigkeit je Roehre.
+--- "air" = wie bisher (LITE.gap), "thin" = schmale Luftschicht (Oberflaeche wellt sich noch), "full" = bis oben gefuellt (Welle fast
+--- flach, Blaeschen/Stroemung/Kolben bleiben). Technik: eigene Kammer-Werte dieser Roehre (lb.PP, je Modus EINE geteilte Tabelle mit
+--- anderem gap, Rest geerbt von LITE); layoutPiston schneidet uf-air passend aus, die Wellenhoehe (upGap x gap) skaliert mit.
+--- Einmalig beim Wechsel, keine Kosten je Bild. Wirkt sofort.
+Liquid.FILL_GAP = { thin = 0.14, full = 0.03 }
+local FILL_P = {}
+function Liquid.SetFillHeight(lb, mode)
+    if not lb.lite then return end
+    local gap = Liquid.FILL_GAP[mode]
+    local pp = LITE_P
+    if gap then
+        pp = FILL_P[mode]
+        if not pp then
+            pp = setmetatable({ gap = gap }, { __index = LITE_P })
+            FILL_P[mode] = pp
+        end
+    end
+    if lb.PP == pp then return end
+    lb.PP, lb.fillGap, lb.fillMode = pp, gap, gap and mode or nil
+    if lb.h then layoutPiston(lb) end -- Scheiben neu ausschneiden (setzt pDirty/sliceGen: naechstes Bild zeichnet neu)
+    lb.pDirty = true
+    if lb.fx and ns.LiquidFx then ns.LiquidFx.Layout(lb) end
+    if lb.ghost then Liquid.LayoutHealGhost(lb) end
+    if lb.hot then ns.LiquidHeal.Layout(lb) end -- Heiler-Spur: Luftspalt der roten Fluessigkeit folgt
+end
+
 --- aktive Roehren mit Kolben an der Fuellkante (Diagnose /vials perf geom)
 function Liquid.CapTubes()
     local out = {}
@@ -2678,6 +2733,7 @@ local function stepRef(lb, t)
     end
     if lb.refl then stepReflex(lb) end
     if lb.fx and lb.fx.busy then ns.LiquidFx.Step(lb) end
+    if lb.htState then ns.LiquidHeal.Step(lb) end -- Heiler-Spur: Haltezeit/Abfliessen (nur solange eine Spur steht)
     -- Spur: nach dem Nachziehen hold s halten, dann fade s ausblenden
     local busy = true
     if lb.trailOn and lb.trailAt then
@@ -2777,6 +2833,7 @@ do -- lokale Kurzformen nur fuer Liquid.Step (laeuft je Roehre und Bild)
             local p1 = now_()
             pf.fx, p0 = pf.fx + (p1 - p0), p1
         end
+        if lb.htState then ns.LiquidHeal.Step(lb) end -- Heiler-Spur: Haltezeit/Abfliessen (nur solange eine Spur steht)
         -- Spur: nach dem Nachziehen hold s halten, dann fade s ausblenden
         local busy = true
         if lb.trailOn and lb.trailAt then

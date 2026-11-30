@@ -25,7 +25,7 @@
 --     ADDON_ACTION_BLOCKED/Taint geht (dann BUILD_IN_COMBAT = true); ob Pool-Neuvergabe im Kampf vorkommt (grp.pool in_combat)
 --     und ob Leben/Ressource von partyN secret sind (wird ohnehin nur durchgereicht).
 -- Optik je Rahmengruppe (unitframes.party.look, Schema.LOOKS): full = Roehre wie am Spieler (Schwappen, Spur nach Einstellung),
---   lite = Sparhebel (Liquid.SetSloshEnabled(false), Takt LITE_STEP, keine Spur, keine Effekte; Gleiten bleibt), static = kein
+--   lite = Sparhebel (schwappt wie full, aber Takt LITE_STEP, keine Glutspur, keine Treffer-/Heil-Effekte; Gleiten bleibt), static = kein
 --   Treiber (opts.hidden => Liquid.StepAll ueberspringt die Roehre), gezeichnet wird nur bei neuen Werten (Liquid.Step von Hand).
 --   Effekte (LiquidFx) gibt es an Gruppenrahmen nie (sie folgen Spieler/Ziel).
 -- Heil-Vorschau (Nachtrag 1.2.0): wie am Spieler/Ziel (Skin.AttachPrediction): Blizzards Segmente unter der HealthBar
@@ -364,7 +364,7 @@ local function applyLook(sk, lq)
     local every = type(pc) == "table" and pc.animEvery or 1 -- Animationstakt der Gruppe (jedes n-te Bild, Roehren versetzt)
     for _, lb in ipairs(tubes(sk)) do
         Liquid.SetFrameEvery(lb, every, sk.bucketNo)
-        Liquid.SetSloshEnabled(lb, look == "full")
+        Liquid.SetSloshEnabled(lb, look ~= "static") -- voll und leicht schwappen (leicht: sparsamer Takt), statisch steht still
         Liquid.SetStepEvery(lb, look == "lite" and Party.LITE_STEP or nil)
         if lb ~= sk.health then Liquid.SetFx(lb, nil, false, false) end
     end
@@ -374,7 +374,12 @@ local function applyLook(sk, lq)
     local fxOk = look == "full" and sk.kind == "member" and not sk.preview and type(pc) == "table"
     Liquid.SetFxGroup(sk.health, sk.test and "party-test" or "party-health", fxOk and pc.hitFx ~= false, fxOk and pc.healFx ~= false,
         sk.unit)
-    Liquid.SetOptions(sk.health, lq.smooth, lq.trail and look == "full")
+    -- Schadensspur (kurze Glutspur): nur Optik "voll", Option liquid.trail und party.trailFx (einzeln abschaltbar, unabhaengig von hitFx)
+    Liquid.SetOptions(sk.health, lq.smooth, lq.trail and look == "full" and not (type(pc) == "table" and pc.trailFx == false))
+    -- Heiler-Spur (Delta 1.2.2): rote Spur im leeren Teil der Roehre, bei "voll" und "leicht" (nicht "statisch"), nur das Mitglied und
+    -- nicht in der Mini-Vorschau; ersetzt die kurze Glutspur dieser Roehre. Optionen party.healerTrail / party.healerTrailHold.
+    local healer = look ~= "static" and sk.kind == "member" and not sk.preview and type(pc) == "table" and pc.healerTrail == true
+    Liquid.SetHealerTrail(sk.health, healer, type(pc) == "table" and pc.healerTrailHold or nil)
     if sk.power then Liquid.SetOptions(sk.power, lq.smooth, false) end
 end
 

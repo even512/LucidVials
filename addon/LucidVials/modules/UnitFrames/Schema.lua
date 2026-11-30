@@ -57,8 +57,14 @@ local copy = Store.DeepCopy
 Schema.LOOKS = { full = true, lite = true, static = true }
 Schema.GROUP_LOOK = { party = "full", raidparty = "lite", raid = "lite" } -- Standard je Rahmengruppe (gestaffelt, Spec)
 -- Treffer- und Heil-Effekte der Gruppen-/Raidroehren (Delta Effekte Gruppe & Raid), je Rahmengruppe (party, raidparty, raid), ab Werk an;
--- wirksam nur bei Optik "full" (LiquidFx.ConfigureGroup)
-Schema.GROUP_FX = { hitFx = true, healFx = true }
+-- wirksam nur bei Optik "full" (LiquidFx.ConfigureGroup); trailFx = die kurze glimmende Schadensspur (Glutspur) der Roehre, einzeln
+-- abschaltbar, unabhaengig von den Treffer-Effekten (Blitz/Funken); wirkt bei Optik "full" und der Option liquid.trail; die Heiler-Spur
+-- ersetzt sie weiterhin, wenn an
+Schema.GROUP_FX = { hitFx = true, healFx = true, trailFx = true }
+-- Heiler-Spur (Delta 1.2.2), je Rahmengruppe: healerTrail (Schalter, ab Werk aus) laesst verlorenes Leben als rote Spur im leeren Teil der
+-- Roehre stehen; healerTrailHold = Haltezeit in Sekunden (1..5, Standard 2), danach fliesst die Spur ab. Wirkt bei Optik "full" und "lite".
+Schema.HEALER_HOLD = { 1, 5 }
+Schema.HEALER_HOLD_DEFAULT = 2
 
 -- Zier der klassischen Gruppe (Anhang R, Party.lua), je ein Schalter, ab Werk alle an: Rollen-Plakette (role), Klassen-Edelstein
 -- (gem), Stufe am Ring (level), Auren in runder Bronzefassung (auras). Gilt nur "fuer alle" (wie party.look).
@@ -68,6 +74,8 @@ local PARTY_PART_SET = { role = true, gem = true, level = true, auras = true }
 -- Raid-Kachel (Anhang R, Raid.lua) je Compact-Gruppe (raidparty, raid; nicht party): Form (liegende Roehre / Phiole hochkant),
 -- Mana-Roehre (nur Heiler / alle / keine), Fluessigkeitsfarbe (gruen / Klassenfarbe), Rollen-Plakette, Roehrenhoehe (Anteil der
 -- freien Kachelhoehe) und Schriftgroesse (0 = nach Kachelhoehe). Groesse und Lage der Kachel bestimmt Blizzards Bearbeitungsmodus.
+-- fillHeight (Anhang A Heiler-Spur-Delta, nur diese Kacheln): Luftschicht ueber der Fluessigkeit - air (wie bisher, Standard) | thin
+-- (schmal, Oberflaeche wellt sich noch) | full (bis oben gefuellt; Blaeschen, Stroemung und Kolben bleiben)
 -- Namensschrift (1.2.0, Reiter Schrift "Namen in Gruppe & Raid"), je Rahmengruppe: nameColor (default = wie bisher | white | class),
 -- nameAlign (left | center | right), nameMax (0 = ohne Kuerzung, sonst 4..24 Zeichen, gekuerzt mit "..."), nameMono (monochrom,
 -- Kontur-Zusatz). Nur Kacheln (raidparty, raid), weil die klassische Gruppe Schrift/Groesse/Kontur/Schatten aus dem Bereich
@@ -94,14 +102,14 @@ local function nameField(k, v)
 end
 Schema.TILE_GROUPS = { raidparty = true, raid = true }
 Schema.TILE_ENUMS = { shape = { horizontal = true, vertical = true }, power = { healer = true, all = true, none = true },
-    color = { green = true, class = true } }
+    color = { green = true, class = true }, fillHeight = { air = true, thin = true, full = true } }
 -- roleSize: Groesse der Rollen-Plakette als Anteil der bisherigen Groesse (1 = wie vor 1.2.0), ab Werk 80 %; gilt auch an der
 -- klassischen Gruppe (party.roleSize)
 Schema.ROLE_SIZE = { 0.5, 1.2 }
 Schema.ROLE_SIZE_DEFAULT = 0.8
 Schema.TILE_DEFAULT = { shape = "horizontal", power = "healer", color = "green", role = true, tube = 1, fontSize = 0, roleSize = 0.8,
     nameColor = "default", nameAlign = "left", nameMax = 0, nameMono = false, nameFace = "Marcellus", nameOutline = "none", nameShadow = true,
-    animEvery = 1, pistonOn = true, pistonSize = 0.75 }
+    animEvery = 1, pistonOn = true, pistonSize = 0.75, fillHeight = "air" }
 Schema.TILE_RANGE = { tube = { 0.5, 1 }, fontSize = { 7, 18 }, roleSize = Schema.ROLE_SIZE, pistonSize = { 0.25, 1 } } -- fontSize 0 = automatisch
 
 local function tileField(k, v)
@@ -120,7 +128,8 @@ end
 
 --- Einstellungen einer Rahmengruppe pruefen: bereinigte Kopie und das erste ungueltige Feld
 local function validateGroup(name, x)
-    local out = { look = Schema.GROUP_LOOK[name], hitFx = true, healFx = true }
+    local out = { look = Schema.GROUP_LOOK[name], hitFx = true, healFx = true, trailFx = true, healerTrail = false,
+        healerTrailHold = Schema.HEALER_HOLD_DEFAULT }
     if name == "party" then
         for k in pairs(PARTY_PART_SET) do out[k] = true end
         out.roleSize = Schema.ROLE_SIZE_DEFAULT
@@ -135,6 +144,11 @@ local function validateGroup(name, x)
             if type(v) == "string" and Schema.LOOKS[v] then out.look = v elseif not bad then bad = name .. ".look" end
         elseif Schema.GROUP_FX[k] then
             if type(v) == "boolean" then out[k] = v elseif not bad then bad = name .. "." .. k end
+        elseif k == "healerTrail" then
+            if type(v) == "boolean" then out[k] = v elseif not bad then bad = name .. "." .. k end
+        elseif k == "healerTrailHold" then
+            local R = Schema.HEALER_HOLD
+            if type(v) == "number" and v == v and v >= R[1] and v <= R[2] then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif name == "party" and Schema.NAME_DEFAULT[k] ~= nil then
             if nameField(k, v) then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif name == "party" and k == "roleSize" then

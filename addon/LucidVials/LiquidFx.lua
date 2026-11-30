@@ -740,6 +740,12 @@ local function onGroupCombat(unit, ev, flagText)
     groupEvents = groupEvents + 1
     local crit = type(flagText) == "string" and not Compat.IsSecret(flagText)
         and (flagText == "CRITICAL" or flagText == "CRUSHING")
+    -- Heiler-Spur (LiquidHeal.lua): die Richtung der naechsten Aenderung (Heilung oder Schaden), nie die Menge
+    if lb.htOn and ns.LiquidHeal then
+        local PH = ns.LiquidPhysics
+        local hits = PH and PH.HIT_EVENTS or { WOUND = true }
+        if ev == "HEAL" or hits[ev] then ns.LiquidHeal.Hint(lb, ev == "HEAL") end
+    end
     if ev == "HEAL" then
         if fx.healOn then
             startHeal(lb, fx, crit and Fx.HEAL.crit or 1)

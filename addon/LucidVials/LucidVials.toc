@@ -31,6 +31,7 @@ LiquidPhysics.lua
 LiquidBorder.lua
 LiquidFx.lua
 LiquidFizz.lua
+LiquidHeal.lua
 modules\UnitFrames\UnitFrames.lua
 modules\UnitFrames\Schema.lua
 modules\UnitFrames\Skin.lua
