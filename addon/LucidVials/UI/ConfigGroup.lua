@@ -35,6 +35,9 @@ Group.TILE_FONT_H = 48 -- Zeile mit dem Schriftgroessen-Regler
 Group.FONT_AUTO = 6 -- Reglerstellung ganz links = "Auto" (Schema: fontSize 0)
 Group.ANIM_EVERY = { { 1, "UI_ANIM_EVERY_1" }, { 2, "UI_ANIM_EVERY_2" }, { 3, "UI_ANIM_EVERY_3" } }
 Group.ROLE_PCT = { 50, 120, 5 } -- Schieber Rollen-Plakette in Prozent (Schema: roleSize 0.5..1.2): von, bis, Schritt
+-- Treffer-/Heil-Effekte (Delta Effekte Gruppe & Raid): eine Zeile mit zwei Schaltern am Ende jedes Blocks (<gruppe>.hitFx/.healFx)
+Group.FX_HEIGHT = 30
+Group.FX_CHECKS = { { "hitFx", "UI_GROUP_HITFX", "UI_GROUP_HITFX_TIP" }, { "healFx", "UI_GROUP_HEALFX", "UI_GROUP_HEALFX_TIP" } }
 Group.TILE_HEIGHT = 82 + 2 * Group.TILE_ROW_H + 2 * Group.TILE_FONT_H -- eine Zeile mehr: Kolben an/aus und Breite
 Group.PISTON_PCT = { 25, 100, 5 } -- Breite des Kolbens in Prozent der vollen Kolbenbreite (Schema pistonSize 0.25..1)
 -- Rahmengruppen in Reihenfolge: Schluessel (Feldnamen page.<key>, page.<key>Look, page.<key>Note) und Texte
@@ -113,6 +116,16 @@ local function buildTile(page, key, y)
     page[key .. "_pistonSize"] = ps
 end
 
+--- Zeile der Effekt-Schalter ab y (negativ); Feldnamen page.<gruppe>_hitFx / page.<gruppe>_healFx
+local function buildFx(page, key, y)
+    for i, def in ipairs(Group.FX_CHECKS) do
+        local field = def[1]
+        local cb = W.CheckAt(page, L[def[2]], L[def[3]], (i - 1) * 180, y, function(v) set(page, key .. "." .. field, v) end)
+        cb:SetDefault(key .. "." .. field)
+        page[key .. "_" .. field] = cb
+    end
+end
+
 --- Block einer Rahmengruppe ab y (negativ) bauen; liefert die Hoehe
 local function buildBlock(page, b, y)
     local key = b.key
@@ -151,11 +164,13 @@ local function buildBlock(page, b, y)
         ae:SetDefault("party.animEvery")
         W.Tooltip(ae, function() return L.UI_ANIM_EVERY, L.UI_ANIM_EVERY_TIP end)
         page.party_animEvery = ae
-        return Group.HEIGHT + Group.PARTS_HEIGHT
+        buildFx(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT)
+        return Group.HEIGHT + Group.PARTS_HEIGHT + Group.FX_HEIGHT
     end
     if Group.IsTile(key) then
         buildTile(page, key, y)
-        return Group.TILE_HEIGHT
+        buildFx(page, key, y - Group.TILE_HEIGHT)
+        return Group.TILE_HEIGHT + Group.FX_HEIGHT
     end
     return Group.HEIGHT
 end
@@ -190,6 +205,9 @@ function Group.Refresh(page)
         local key = b.key
         page[key]:SetValue(cfg.frames[key] == true)
         page[key .. "Look"]:SetValue(type(cfg[key]) == "table" and cfg[key].look or b.default)
+        for _, def in ipairs(Group.FX_CHECKS) do
+            page[key .. "_" .. def[1]]:SetValue(not (type(cfg[key]) == "table" and cfg[key][def[1]] == false))
+        end
         if key == "party" then
             for _, def in ipairs(Group.PARTY_PARTS) do
                 page["party_" .. def[1]]:SetValue(not (type(cfg.party) == "table" and cfg.party[def[1]] == false))
@@ -224,7 +242,7 @@ end
 Config.RegisterPage("group", {
     label = "UI_TAB_GROUP",
     order = 60,
-    height = 24 + Group.HEIGHT + Group.PARTS_HEIGHT + 2 * Group.TILE_HEIGHT + 250, -- Bloecke, Hinweise, Tests
+    height = 24 + Group.HEIGHT + Group.PARTS_HEIGHT + 2 * Group.TILE_HEIGHT + 3 * Group.FX_HEIGHT + 250, -- Bloecke, Hinweise, Tests
     build = function(page)
         page.blockNote = W.Note(page, 4, -4, 740, "GameFontNormalSmall", C.warn)
         local used = Group.Build(page, -24)

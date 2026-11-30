@@ -99,6 +99,7 @@ Fx.INK = { max = 4, tintFade = 2.5, tintDrift = 0.006, tintSpan = 1,
 local tubes = setmetatable({}, { __mode = "k" }) -- angelegte Roehren
 local IMMEDIATE
 local WHITE = { 1, 1, 1 }
+local hideHit, startHeal, startHit -- unten (Treffer-Lagen verstecken, Ausloeser)
 Fx.QUEUE_MAX = 32               -- verzoegerte Werte je Anker-Bar hoechstens (voll: der juengste ueberschreibt den letzten)
 local debuffOn = false
 local inkState = { n = 0, kinds = {}, colors = {}, secret = 0 } -- aktuelle Schlieren (nur bei UNIT_AURA neu)
@@ -150,10 +151,12 @@ local function fxTex(frame, layer, sub, path, add)
 end
 
 --- Effekte einer Roehre anlegen (aus Liquid.Create): Anker-Bars, Clip, Masken, Effekt-Texturen. Ohne Rolle bleibt alles aus.
-function Fx.Attach(lb)
+--- slim = nur Treffer und Heilung (Gruppen-/Raid-Kacheln, Liquid.EnsureFx): ohne Schlieren-, Toenungs-, Rahmen- und Blasen-Lagen
+--- (die Kacheln zeigen nie Schwaechungen) und mit dem kleinen Funken-Pool - 40 Kacheln bleiben leicht.
+function Fx.Attach(lb, slim)
     local root = lb.root
     local fx = { role = nil, on = false, debuffs = false, epoch = 0, healT = nil, hitT = nil, glowT = nil,
-        busy = false, hitAmp = 0, healAmp = 0, glowAmp = 0 }
+        busy = false, hitAmp = 0, healAmp = 0, glowAmp = 0, slim = slim == true }
     lb.fx = fx
     fx.old, fx.oldTex = anchorBar(root)
     fx.qOld = { v = {}, t = {}, head = 1, tail = 0, bar = fx.old, delay = Fx.RISE.delay }
@@ -162,6 +165,8 @@ function Fx.Attach(lb)
     fx.clip = clip
     fx.cap = newMask(clip, ns.Liquid.MASK_TEX)
     fx.gainMask = newMask(clip, Fx.TEX.ramp, "CLAMP")
+    fx.tintS, fx.darkS, fx.borderL, fx.borderN, fx.pB = {}, {}, {}, 0, {}
+    if not slim then
     -- Farbschicht: im Fluessigkeits-Frame unter Luft/Abdeckung (folgt der Oberflaeche), Kapselmaske der Fluessigkeit
     fx.tint = free(lb.fillIn:CreateTexture(nil, "BORDER", nil, 1))
     fx.tint:SetTexture(Fx.TEX.tint, "REPEAT", "REPEAT")
@@ -170,7 +175,6 @@ function Fx.Attach(lb)
     fx.tintA, fx.tR, fx.tG, fx.tB = 0, 1, 1, 1
     -- secret: je secret Aura eine Toen- und eine Abdunkel-Lage (Farbe/Deckkraft aus der Kurve, 0 ohne Bannart). So gewinnt eine
     -- Gift-Aura auch dann, wenn vor ihr eine Aura ohne Bannart liegt (im Kampf ist nicht erkennbar, welche es ist).
-    fx.tintS, fx.darkS = {}, {}
     for i = 1, Fx.INK.max do
         local t = free(lb.fillIn:CreateTexture(nil, "BORDER", nil, 1))
         t:SetTexture(Fx.TEX.tint, "REPEAT", "REPEAT")
@@ -186,7 +190,6 @@ function Fx.Attach(lb)
     -- Rahmen-Toenung im Kampf (LiquidBorder.lua): je Debuff eine Ebene aus Blizzards Rahmenbild, beide Wege in der
     -- Fluessigkeit wie tintS (fillIn BORDER unter Abdeckung/Luft, Kapselmaske fillMask): die Form folgt exakt der
     -- Fluessigkeit (Clip lb.fill am Fuellungsende, Meniskus/Welle durch die Abdeckung), nie ueber leeres Glas
-    fx.borderL, fx.borderN = {}, 0
     local BD = ns.LiquidBorder
     if BD then
         for i = 1, Fx.INK.max do fx.borderL[i] = BD.NewLayer(lb.fillIn, lb.fillMask, "BORDER", 1) end
@@ -196,7 +199,7 @@ function Fx.Attach(lb)
     local pf = CreateFrame("Frame", nil, clip)
     pf:Hide()
     local pm = newMask(pf, ns.Liquid.MASK_TEX)
-    fx.pFrame, fx.pMask, fx.pB, fx.pOn, fx.pX, fx.pY, fx.pV, fx.pS, fx.pPh, fx.pPop = pf, pm, {}, {}, {}, {}, {}, {}, {}, {}
+    fx.pFrame, fx.pMask, fx.pOn, fx.pX, fx.pY, fx.pV, fx.pS, fx.pPh, fx.pPop = pf, pm, {}, {}, {}, {}, {}, {}, {}
     for i = 1, PO.bubbles do
         local t = fxTex(pf, "ARTWORK", 6, Fx.TEX.pBubble, true)
         t:SetTexCoord(0, 1 / 8, 0, 1)
@@ -206,6 +209,7 @@ function Fx.Attach(lb)
     fx.pA, fx.pNext = 0, 0
     fx.extra = fxTex(clip, "ARTWORK", 4, nil, true)
     addMask(fx.extra, fx.cap)
+    end -- not slim
     fx.glow = fxTex(clip, "ARTWORK", 4, nil, true)
     fx.glow:SetColorTexture(1, 1, 1, 1)
     fx.sweep = fxTex(clip, "ARTWORK", 5, Fx.TEX.sweep, true)
@@ -230,7 +234,7 @@ function Fx.Attach(lb)
     fx.core = fxTex(lb.top, "ARTWORK", 7, Fx.TEX.burst, true)
     addMask(fx.core, lb.topMask)
     fx.sparks, fx.spX, fx.spY, fx.spVX, fx.spVY = {}, {}, {}, {}, {}
-    for i = 1, K.sparksCrit do
+    for i = 1, (slim and K.sparks or K.sparksCrit) do
         local sp = fxTex(lb.top, "ARTWORK", 7, Fx.TEX.burst, true)
         addMask(sp, lb.topMask)
         sp:SetVertexColor(K.sparkColor[1], K.sparkColor[2], K.sparkColor[3])
@@ -250,18 +254,40 @@ function Fx.Attach(lb)
     tubes[lb] = true
 end
 
+--- Kachel-Roehren (opts.lite) bekommen ihre Effekte erst, wenn sie gebraucht werden (Liquid.EnsureFx)
+function Fx.AttachSlim(lb) Fx.Attach(lb, true) end
+
 -- Rollen der Mini-Vorschau (Preview.lua): verhalten sich wie die Spieler-Rollen, echte Ereignisse (UNIT_COMBAT, UNIT_AURA,
 -- Ressourcen-Ereignisse) treiben sie aber nie; Schlieren mit eigenem Zustand je Roehre (fx.ink statt des globalen inkState)
 Fx.PREVIEW_ROLES = { ["preview-health"] = "player-health", ["preview-power"] = "player-power", ["preview-xp"] = "player-xp" }
+
+-- Gruppen- und Raidrahmen (Delta "Effekte in Gruppe & Raid"): Treffer-/Heil-Effekte je Einheit, nur Optik "voll" und nur bei
+-- eingeschalteten Optionen (<gruppe>.hitFx/.healFx). GROUP_ROLES: echte Roehren, getrieben von UNIT_COMBAT ihrer Einheit
+-- (partyN/raidN, eigener Zustand je Roehre, Tabelle Einheit -> Roehre, kein Durchlauf aller Roehren). TEST_ROLES: Teströhren von
+-- /vials test gruppe|raid, nie von echten Ereignissen getrieben (Fx.TestStep aus der Testwertfolge).
+-- crit: Testfolge, ab diesem Punktesprung (von 100) gilt ein Treffer/eine Heilung als kritisch. riseGlow: Nachgluehen bei JEDEM
+-- Anstieg (ohne Ereignis) - in der Gruppe an, im Raid aus (dort nur auf das Heilereignis, die Kacheln laufen sonst bei jedem HoT-Tick).
+Fx.GROUP_ROLES = { ["party-health"] = true, ["raid-health"] = true }
+Fx.TEST_ROLES = { ["party-test"] = true, ["raid-test"] = true }
+-- Wertvergleich (Ersatzweg ohne UNIT_COMBAT, nur LESBARE Werte, typischerweise ausserhalb des Kampfs): Fallen = Treffer, Steigen =
+-- Heilung, kritisch ab critFrac des Maximums. Secret-Werte werden nie verglichen; der gemerkte Wert verfaellt bei Secret, Einrasten
+-- (Einheitenwechsel), neuer Bindung, Maximum-Aenderung und Rollenwechsel. Von/nach 0 (Tod, Wiederbelebung) loest nichts aus.
+-- minFrac: kleinere Aenderungen (Regeneration ausserhalb des Kampfs) loesen nichts aus (der Wert wird trotzdem nachgefuehrt).
+Fx.GROUP = { crit = 25, critFrac = 0.25, minFrac = 0.05, riseGlow = { ["party-health"] = true, ["raid-health"] = false } }
 
 --- Rolle und Schalter (aus Skin.lua): role = "player-health"|"player-power"|"target-health"|... oder nil; on = Effekte,
 --- debuffs = Schlieren (nur "player-health" bzw. "preview-health")
 function Fx.Configure(lb, role, on, debuffs)
     local fx = lb.fx
     if not fx then return end
+    if fx.role ~= role then fx.readVal = nil end -- anderer Verwendungszweck: Wertvergleich neu beginnen
     fx.role = role
     fx.on = on == true and role ~= nil
     fx.preview = Fx.PREVIEW_ROLES[role] ~= nil
+    -- Gruppen-/Raidrollen (Fx.ConfigureGroup setzt danach die Schalter und die Einheit); alle anderen Rollen: beides an, keine Einheit
+    fx.group, fx.test = Fx.GROUP_ROLES[role] == true, Fx.TEST_ROLES[role] == true
+    fx.hitOn, fx.healOn = true, true
+    if not fx.group then Fx.UnbindUnit(lb) end
     -- unabhaengig vom Effekt-Schalter
     fx.debuffs = debuffs == true and (role == "player-health" or role == "preview-health")
     if fx.preview and fx.debuffs then
@@ -279,7 +305,7 @@ function Fx.Configure(lb, role, on, debuffs)
     if fx.fizz then
         ns.LiquidFizz.Configure(lb, fx.on and (role == "player-power" or role == "preview-power"), role == "preview-power")
     end
-    if not fx.debuffs then
+    if not fx.debuffs and not fx.slim then
         fx.tint:Hide()
         fx.extra:Hide()
         fx.tintA, fx.tintSecret, fx.tintTarget, fx.extraKind = 0, false, nil, nil
@@ -301,7 +327,7 @@ function Fx.SetLevel(lb, level)
     if not fx then return end
     fx.old:SetFrameLevel(level)
     fx.clip:SetFrameLevel(level + 2)
-    fx.pFrame:SetFrameLevel(level + 2)
+    if fx.pFrame then fx.pFrame:SetFrameLevel(level + 2) end
     if fx.fizz then ns.LiquidFizz.SetLevel(lb, level + 2) end
 end
 
@@ -311,7 +337,7 @@ function Fx.Layout(lb)
     if not fx then return end
     local root, h = lb.root, lb.h or 10
     local fill = lb.barTex or root
-    local top = lb.style == "piston" and ns.Liquid.PISTON.gap * h or 0
+    local top = lb.style == "piston" and (lb.PP or ns.Liquid.PISTON).gap * h or 0
     fx.top, fx.bodyH = top, h - top
     fx.old:ClearAllPoints()
     fx.old:SetAllPoints(root)
@@ -332,8 +358,10 @@ function Fx.Layout(lb)
         m:SetPoint("BOTTOMLEFT", a, "BOTTOMRIGHT", 0, 0)
         m:SetWidth(ramp)
     end
-    fx.pFrame:ClearAllPoints()
-    fx.pFrame:SetAllPoints(root)
+    if fx.pFrame then
+        fx.pFrame:ClearAllPoints()
+        fx.pFrame:SetAllPoints(root)
+    end
     if fx.pMask then
         if lb.maskPath then pcall(fx.pMask.SetTexture, fx.pMask, lb.maskPath, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
         fx.pMask:ClearAllPoints()
@@ -345,8 +373,7 @@ function Fx.Layout(lb)
         fx.darkS[i]:ClearAllPoints()
         fx.darkS[i]:SetAllPoints(lb.fillIn)
     end
-    local body = { fx.glow, fx.extra }
-    for _, t in ipairs(body) do
+    for _, t in ipairs(fx.extra and { fx.glow, fx.extra } or { fx.glow }) do
         t:ClearAllPoints()
         t:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -top)
         t:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 0, 0)
@@ -375,8 +402,10 @@ function Fx.Layout(lb)
     end
     fx.layoutW, fx.layoutH = lb.w or 100, h
     fx.inkTile = 0.35 -- Kachelanteil der Zusatz-Lage
-    fx.tint:ClearAllPoints()
-    fx.tint:SetAllPoints(lb.fillIn)
+    if fx.tint then
+        fx.tint:ClearAllPoints()
+        fx.tint:SetAllPoints(lb.fillIn)
+    end
     fx.tintTile = math.max(0.2, (lb.w or 100) / (ns.Liquid.PISTON.bodyTile * h))
     Fx.LayoutBorder(lb)
     if fx.fizz then ns.LiquidFizz.Layout(lb) end
@@ -459,6 +488,7 @@ function Fx.OnValue(lb, value, glide)
     local fx = lb.fx
     if not fx then return end
     if not fx.on then
+        fx.readVal = nil
         if IMMEDIATE == nil then readEnum() end
         clearQueue(fx.qOld)
         setValue(fx.old, value, IMMEDIATE)
@@ -468,7 +498,34 @@ function Fx.OnValue(lb, value, glide)
     local t = now()
     fx.lastValue = value -- nur gemerkt (secret erlaubt), fuer /vials test heilung
     push(fx.qOld, value, t)
-    if not fx.fizz then -- Ressource: Sprudeln statt Nachgluehen (LiquidFizz)
+    -- Gruppe/Raid, Ersatzweg: lesbarer Wert gegen den letzten lesbaren (Compat.Num liefert bei Secret nil, nie verglichen). Kam fuer
+    -- die Einheit schon UNIT_COMBAT, buendeln die Abklingzeiten in startHit/startHeal (keine Doppelausloesung).
+    local readable = false
+    if fx.group then
+        local n, prev = Compat.Num(value), fx.readVal
+        fx.readVal = n
+        if n ~= nil then
+            readable = true
+            local mx = fx.readMax
+            if prev ~= nil and mx ~= nil and mx > 0 and n > 0 and prev > 0 and n ~= prev then
+                local d = n - prev
+                local ad = math.abs(d)
+                if ad >= Fx.GROUP.minFrac * mx then
+                    local big = ad >= Fx.GROUP.critFrac * mx
+                    if d < 0 then
+                        if fx.hitOn then startHit(lb, fx, big and Fx.HIT.crit or 1) end
+                    elseif fx.healOn then
+                        startHeal(lb, fx, big and Fx.HEAL.crit or 1)
+                    end
+                end
+            end
+        end
+    end
+    -- Gruppe/Raid: das Nachgluehen bei jedem Anstieg nur, wo es erlaubt ist (Fx.GROUP.riseGlow; im Raid aus Leistungsgruenden
+    -- nur auf das Heilereignis) und nur bei unlesbarem Wert (lesbar uebernimmt der Wertvergleich oben die Heilung); Testroehren nie
+    -- (sie bekommen ihre Ausloeser aus der Testwertfolge)
+    local rise = not readable and fx.healOn ~= false and (not (fx.group or fx.test) or Fx.GROUP.riseGlow[fx.role] == true)
+    if rise and not fx.fizz then -- Ressource: Sprudeln statt Nachgluehen (LiquidFizz)
         fx.glowT, fx.glowAmp = t, math.max(fx.glowT and fx.glowAmp or 0, Fx.HEAL.glow)
         fx.busy = true
     end
@@ -478,6 +535,9 @@ end
 function Fx.OnMax(lb, maxValue)
     local fx = lb.fx
     if not fx then return end
+    local n = Compat.Num(maxValue)
+    if n ~= fx.readMax then fx.readVal = nil end -- Maximum geaendert (oder secret): der gemerkte Wert gilt nicht mehr
+    fx.readMax = n
     pcall(fx.old.SetMinMaxValues, fx.old, 0, maxValue)
 end
 
@@ -488,6 +548,7 @@ function Fx.OnSnap(lb)
     fx.epoch = fx.epoch + 1
     clearQueue(fx.qOld)
     fx.glowT, fx.healT = nil, nil
+    fx.readVal = nil
 end
 
 function Fx.OnSnapValue(lb, value)
@@ -496,6 +557,7 @@ function Fx.OnSnapValue(lb, value)
     if IMMEDIATE == nil then readEnum() end
     setValue(fx.old, value, IMMEDIATE)
     fx.lastValue = value
+    fx.readVal = fx.group and Compat.Num(value) or nil -- Ausgangswert fuer den Vergleich, ohne Effekt
 end
 
 --- /vials test heilung: der alte Stand springt auf 0 (die ganze Fluessigkeit gilt als gewonnen) und zieht nach
@@ -544,7 +606,7 @@ local function forRole(role, fn, ...)
     return hit
 end
 
-local function startHeal(lb, fx, st)
+startHeal = function(lb, fx, st)
     local t = now()
     if fx.healT and t - fx.healT < Fx.HEAL.cooldown then
         fx.healAmp = math.max(fx.healAmp, st) -- HoT-Ticks/Mehrfachheilung: buendeln
@@ -555,7 +617,7 @@ local function startHeal(lb, fx, st)
     fx.busy = true
 end
 
-local function startHit(lb, fx, st)
+startHit = function(lb, fx, st)
     local t = now()
     if fx.hitT and t - fx.hitT < Fx.HIT.cooldown then
         fx.hitAmp = math.max(fx.hitAmp, st)
@@ -564,7 +626,7 @@ local function startHit(lb, fx, st)
     fx.hitT, fx.hitAmp = t, st
     -- Funken: wenige Sprites aus dem Pool, nach rechts oben aus dem Bruchpunkt (ballistisch in stepHit)
     local K, h = Fx.HIT, lb.h or 10
-    fx.spN = st > 1 and K.sparksCrit or K.sparks
+    fx.spN = math.min(st > 1 and K.sparksCrit or K.sparks, #fx.sparks)
     for i = 1, #fx.sparks do
         local ang = (-0.35 + 1.6 * math.random()) -- rad: leicht unter waagrecht bis steil nach oben/links
         local v = K.sparkV * h * (0.5 + 0.7 * math.random()) * (st > 1 and 1.2 or 1)
@@ -656,6 +718,126 @@ do
     f:SetScript("OnEvent", function(_, _, unit, ev, flagText) pcall(onCombat, unit, ev, flagText) end)
     if not pcall(f.RegisterUnitEvent, f, "UNIT_COMBAT", "player") then pcall(f.RegisterEvent, f, "UNIT_COMBAT") end
     Fx.combatFrame = f
+end
+
+-- Gruppe und Raid: Ereignisse je Einheit --------------------------------------------------------------------------------------
+-- UNIT_COMBAT laeuft je Einheit ueber einen eigenen Frame mit RegisterUnitEvent (die Engine filtert; RegisterUnitEvent nimmt nur
+-- eine Handvoll Einheiten, darum ein Frame je Einheit, einmal angelegt und wiederverwendet). Kein Treffer im Katalog dafuer, ob der
+-- Client UNIT_COMBAT fuer partyN/raidN ausliefert (nur "source-declared", Laufzeit unbekannt): kommt nichts an, bleiben nur das
+-- Ersatzweg: lesbare Werte (ausserhalb des Kampfs) loesen ueber den Wertvergleich in Fx.OnValue Treffer/Heilung aus; riseGlow gilt
+-- nur noch fuer unlesbare (secret) Werte. Fx.GroupInfo() zaehlt die angekommenen Ereignisse.
+local unitTubes = {}  -- Einheit -> Roehre
+local unitFrames = {} -- Einheit -> Ereignis-Frame
+local groupEvents, groupBound = 0, 0
+
+--- UNIT_COMBAT einer Gruppen-/Raid-Einheit: nur Ereignis und (wenn lesbar) Text; die Menge (secret) wird nie gelesen
+local function onGroupCombat(unit, ev, flagText)
+    if type(unit) ~= "string" or Compat.IsSecret(unit) then return end
+    local lb = unitTubes[unit]
+    local fx = lb and lb.fx
+    if not (fx and fx.on and fx.group) then return end
+    if type(ev) ~= "string" or Compat.IsSecret(ev) then return end
+    groupEvents = groupEvents + 1
+    local crit = type(flagText) == "string" and not Compat.IsSecret(flagText)
+        and (flagText == "CRITICAL" or flagText == "CRUSHING")
+    if ev == "HEAL" then
+        if fx.healOn then
+            startHeal(lb, fx, crit and Fx.HEAL.crit or 1)
+            if ns.Liquid.Wake then ns.Liquid.Wake() end
+        end
+        return
+    end
+    local PH = ns.LiquidPhysics
+    local hits = PH and PH.HIT_EVENTS or { WOUND = true }
+    if fx.hitOn and hits[ev] then
+        startHit(lb, fx, crit and Fx.HIT.crit or 1)
+        if ns.Liquid.Wake then ns.Liquid.Wake() end
+    end
+end
+Fx.OnGroupCombat = onGroupCombat
+
+--- Roehre von ihrer Einheit loesen (Frame schweigt)
+function Fx.UnbindUnit(lb)
+    local fx = lb and lb.fx
+    local u = fx and fx.unit
+    if not u then return end
+    fx.unit = nil
+    if unitTubes[u] == lb then
+        unitTubes[u] = nil
+        groupBound = groupBound - 1
+        local f = unitFrames[u]
+        if f then pcall(f.UnregisterAllEvents, f) end
+    end
+end
+
+--- Roehre an eine Einheit binden (ersetzt eine fruehere Bindung der Roehre; eine andere Roehre auf derselben Einheit verliert sie)
+function Fx.BindUnit(lb, unit)
+    local fx = lb and lb.fx
+    if not fx then return end
+    if type(unit) ~= "string" or unit == "" then
+        Fx.UnbindUnit(lb)
+        return
+    end
+    if fx.unit == unit and unitTubes[unit] == lb then return end
+    Fx.UnbindUnit(lb)
+    local old = unitTubes[unit]
+    if old and old ~= lb and old.fx then old.fx.unit = nil else groupBound = groupBound + 1 end
+    unitTubes[unit] = lb
+    fx.unit = unit
+    fx.readVal = nil
+    local f = unitFrames[unit]
+    if not f then
+        f = CreateFrame("Frame")
+        f:SetScript("OnEvent", function(_, _, u, ev, flagText) pcall(onGroupCombat, u, ev, flagText) end)
+        unitFrames[unit] = f
+    end
+    pcall(f.RegisterUnitEvent, f, "UNIT_COMBAT", unit)
+end
+
+--- Effekte einer Gruppen-/Raidroehre: role = "party-health"|"raid-health" (echt, mit unit) oder "party-test"|"raid-test"
+--- (Testroehre); hit/heal = die Optionen. Beides aus oder keine Gruppenrolle => alles aus. Idempotent (laeuft bei jedem apply).
+function Fx.ConfigureGroup(lb, role, hit, heal, unit)
+    if not lb then return end
+    hit, heal = hit == true, heal == true
+    local ok = (hit or heal) and (Fx.GROUP_ROLES[role] == true or Fx.TEST_ROLES[role] == true)
+    if not ok then role = nil end
+    -- Kachel-Roehren (lite) haben ab Werk keine Effekte: erst anlegen, wenn sie gebraucht werden (Liquid.EnsureFx)
+    if not lb.fx and not (ok and ns.Liquid.EnsureFx and ns.Liquid.EnsureFx(lb)) then return end
+    local fx = lb.fx
+    local wasHit, wasHeal = fx.hitOn, fx.healOn
+    Fx.Configure(lb, role, ok, false)
+    if not ok then return end
+    fx.hitOn, fx.healOn = hit, heal
+    if not hit and wasHit ~= false then
+        fx.hitT = nil
+        hideHit(lb, fx)
+    end
+    if not heal and wasHeal ~= false then
+        fx.healT, fx.glowT = nil, nil
+        for _, t in ipairs({ fx.glow, fx.sweep, fx.spark, fx.star }) do t:Hide() end
+    end
+    Fx.BindUnit(lb, fx.group and unit or nil)
+end
+
+--- Zaehler fuer /vials debug: gebundene Einheiten, angekommene UNIT_COMBAT-Ereignisse der Gruppe
+function Fx.GroupInfo() return groupBound, groupEvents end
+
+--- Testroehre (Rolle "party-test"/"raid-test"): ein Schritt der Testwertfolge von from nach to (lesbare Zahlen der Test-
+--- folge, nie echte Werte). Fallen = Treffer, Steigen = Heilung; ab Fx.GROUP.crit Punkten kritisch. Liefert true bei Effekt.
+function Fx.TestStep(lb, from, to)
+    local fx = lb and lb.fx
+    if not (fx and fx.on and fx.test) then return false end
+    if type(from) ~= "number" or type(to) ~= "number" then return false end
+    local d = to - from
+    if d < 0 and fx.hitOn then
+        startHit(lb, fx, -d >= Fx.GROUP.crit and Fx.HIT.crit or 1)
+    elseif d > 0 and fx.healOn then
+        startHeal(lb, fx, d >= Fx.GROUP.crit and Fx.HEAL.crit or 1)
+    else
+        return false
+    end
+    if ns.Liquid.Wake then ns.Liquid.Wake() end
+    return true
 end
 
 -- Debuffs ---------------------------------------------------------------------------------------------------------------------
@@ -1312,7 +1494,7 @@ local function tintFrame(lb, k)
     for _, t in ipairs(lb.frameTex) do t:SetVertexColor(1, g, b) end
 end
 
-local function hideHit(lb, fx)
+hideHit = function(lb, fx)
     for _, t in ipairs({ fx.flash, fx.splash, fx.core, fx.halo, fx.pulse }) do t:Hide() end
     for _, t in ipairs(fx.sparks) do t:Hide() end
     if fx.burn then fx.burn:Hide() end
@@ -1465,7 +1647,7 @@ local function stepPoison(lb, fx, t, dt)
     fx.pA = a
     local any = false
     local h, w = lb.h or 10, lb.w or 100
-    local top = lb.style == "piston" and ns.Liquid.PISTON.gap * h or 0
+    local top = lb.style == "piston" and (lb.PP or ns.Liquid.PISTON).gap * h or 0
     local len = math.min(lb.lenPx or w, w)
     if fx.pWant and t >= fx.pNext then
         fx.pNext = t + PO.every * (0.6 + 0.8 * math.random())

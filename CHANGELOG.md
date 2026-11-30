@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Party and raid frames now show hit and heal effects like your own frame: a flash, sparks and a damage trail when a member takes damage, a streak of light and sparkles when they are healed. Two new options per frame group (Hit effects, Heal effects) on the "Party & Raid" tab, on by default; they only work with the Full look.
+- The party and raid test (/vials test party, /vials test raid) now shows these effects in a fixed 6.4-second loop that repeats exactly.
+
 ## 1.2.0
 
 - Party and raid frames: Blizzard's party and raid frames get Lucid Vials liquid tubes, with role crest, level gem and auras set in the frame. Raid frames are off by default; turn them on in the new "Party & Raid" tab.

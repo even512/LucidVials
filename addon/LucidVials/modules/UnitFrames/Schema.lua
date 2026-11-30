@@ -56,6 +56,9 @@ local copy = Store.DeepCopy
 -- Effekte), static = Roehre ohne Treiber (fester Pegel, nur bei Wertaenderung neu gezeichnet)
 Schema.LOOKS = { full = true, lite = true, static = true }
 Schema.GROUP_LOOK = { party = "full", raidparty = "lite", raid = "lite" } -- Standard je Rahmengruppe (gestaffelt, Spec)
+-- Treffer- und Heil-Effekte der Gruppen-/Raidroehren (Delta Effekte Gruppe & Raid), je Rahmengruppe (party, raidparty, raid), ab Werk an;
+-- wirksam nur bei Optik "full" (LiquidFx.ConfigureGroup)
+Schema.GROUP_FX = { hitFx = true, healFx = true }
 
 -- Zier der klassischen Gruppe (Anhang R, Party.lua), je ein Schalter, ab Werk alle an: Rollen-Plakette (role), Klassen-Edelstein
 -- (gem), Stufe am Ring (level), Auren in runder Bronzefassung (auras). Gilt nur "fuer alle" (wie party.look).
@@ -117,7 +120,7 @@ end
 
 --- Einstellungen einer Rahmengruppe pruefen: bereinigte Kopie und das erste ungueltige Feld
 local function validateGroup(name, x)
-    local out = { look = Schema.GROUP_LOOK[name] }
+    local out = { look = Schema.GROUP_LOOK[name], hitFx = true, healFx = true }
     if name == "party" then
         for k in pairs(PARTY_PART_SET) do out[k] = true end
         out.roleSize = Schema.ROLE_SIZE_DEFAULT
@@ -130,6 +133,8 @@ local function validateGroup(name, x)
     for k, v in pairs(x) do
         if k == "look" then
             if type(v) == "string" and Schema.LOOKS[v] then out.look = v elseif not bad then bad = name .. ".look" end
+        elseif Schema.GROUP_FX[k] then
+            if type(v) == "boolean" then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif name == "party" and Schema.NAME_DEFAULT[k] ~= nil then
             if nameField(k, v) then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif name == "party" and k == "roleSize" then

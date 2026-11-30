@@ -53,6 +53,7 @@
 local _, ns = ...
 local Compat, L = ns.Compat, ns.L
 local Liquid = ns.Liquid
+local Fx = ns.LiquidFx
 local Skin = ns.UnitFrameSkin
 
 local Party = {}
@@ -365,8 +366,14 @@ local function applyLook(sk, lq)
         Liquid.SetFrameEvery(lb, every, sk.bucketNo)
         Liquid.SetSloshEnabled(lb, look == "full")
         Liquid.SetStepEvery(lb, look == "lite" and Party.LITE_STEP or nil)
-        Liquid.SetFx(lb, nil, false, false)
+        if lb ~= sk.health then Liquid.SetFx(lb, nil, false, false) end
     end
+    -- Treffer-/Heil-Effekte (Delta Effekte Gruppe & Raid): nur Optik "voll", nur das Mitglied (nicht sein Begleiter), nur mit den
+    -- Optionen party.hitFx/healFx; die Roehren der Mini-Vorschau im Optionsfenster bleiben ohne. Testrahmen: Rolle "party-test"
+    -- (Ausloeser aus der Testwertfolge), echte: "party-health" an ihrer Einheit (UNIT_COMBAT).
+    local fxOk = look == "full" and sk.kind == "member" and not sk.preview and type(pc) == "table"
+    Liquid.SetFxGroup(sk.health, sk.test and "party-test" or "party-health", fxOk and pc.hitFx ~= false, fxOk and pc.healFx ~= false,
+        sk.unit)
     Liquid.SetOptions(sk.health, lq.smooth, lq.trail and look == "full")
     if sk.power then Liquid.SetOptions(sk.power, lq.smooth, false) end
 end
@@ -445,6 +452,7 @@ local function recolor(sk)
 end
 
 local function testValue(sk, offset)
+    if not sk.preview then return Skin.GroupTestValue(G.testIndex + (sk.testOffset or 0) + offset) end -- /vials test gruppe: 4er-Schleife
     local seq = Skin.TEST_SEQ
     local index = sk.preview and (G.previewIndex or 0) or G.testIndex
     return seq[((index + (sk.testOffset or 0) + offset) % #seq) + 1]
@@ -457,6 +465,9 @@ local function feed(sk, how)
     local u, P = sk.unit, sk.power
     if sk.test then
         local hv, pv = testValue(sk, 0), testValue(sk, 2)
+        -- Testfolge -> Effekt an der Testroehre (nie von echten Ereignissen): Fallen = Treffer, Steigen = Heilung
+        if how == "health" and not sk.preview and Fx then Fx.TestStep(sk.health, sk.testPrev, hv) end
+        sk.testPrev = hv
         for _, x in ipairs({ { sk.health, hv }, { P, pv } }) do
             if x[1] then
                 if how == "snap" then
@@ -1153,7 +1164,7 @@ local function startTest()
         G.test = {}
         for i = 1, Party.TEST_N do
             local sk = stateOf(testRoot(i), "member")
-            sk.test, sk.unit, sk.testOffset = true, "player", (i - 1) * 3
+            sk.test, sk.unit, sk.testOffset = true, "player", i - 1
             sk.testRole = Party.TEST_ROLES[(i - 1) % #Party.TEST_ROLES + 1]
             sk.testClass = Party.TEST_CLASSES[(i - 1) % #Party.TEST_CLASSES + 1]
             sk.testLevel = Party.TEST_LEVELS[(i - 1) % #Party.TEST_LEVELS + 1]

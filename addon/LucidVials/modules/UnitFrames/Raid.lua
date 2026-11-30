@@ -46,6 +46,7 @@
 local ADDON_NAME, ns = ...
 local Compat, L = ns.Compat, ns.L
 local Liquid = ns.Liquid
+local Fx = ns.LiquidFx
 local Style = ns.Style
 local Skin = ns.UnitFrameSkin
 
@@ -763,8 +764,15 @@ local function applyLook(sk, lq, look)
         Liquid.SetCap(lb, cfgT.pistonOn, cfgT.pistonSize)
         Liquid.SetSloshEnabled(lb, look == "full")
         Liquid.SetStepEvery(lb, look == "lite" and Raid.LITE_STEP or nil)
-        Liquid.SetFx(lb, nil, false, false)
+        if lb ~= e.health then Liquid.SetFx(lb, nil, false, false) end
     end
+    -- Treffer-/Heil-Effekte (Delta Effekte Gruppe & Raid): nur Optik "voll" (nicht waehrend /vials perf raid: die Messung vergleicht
+    -- die Optiken ohne Effekte), nur mit den Optionen <gruppe>.hitFx/healFx; Kacheln der Mini-Vorschau und Testkacheln mit Zustand
+    -- tot/offline/Geist ohne. Testkacheln: Rolle "raid-test" (Ausloeser aus der Testwertfolge), echte: "raid-health" an ihrer Einheit.
+    local state = sk.testState
+    local fxOk = look == "full" and not Raid.perfLook and not sk.preview and state ~= "dead" and state ~= "offline" and state ~= "ghost"
+    Liquid.SetFxGroup(e.health, sk.test and "raid-test" or "raid-health", fxOk and cfgT.hitFx ~= false, fxOk and cfgT.healFx ~= false,
+        not sk.test and sk.unit or nil)
     Liquid.SetOptions(e.health, lq.smooth, lq.trail and look == "full")
     Liquid.SetOptions(e.power, lq.smooth, false)
     if e.vh then
@@ -1026,6 +1034,7 @@ end
 
 local function testValue(sk, offset)
     if sk.testState == "dead" or sk.testState == "ghost" then return 0 end
+    if not sk.preview then return Skin.GroupTestValue((sk.set and sk.set.index or 0) + (sk.testOffset or 0) + offset) end -- 4er-Schleife
     local seq = Skin.TEST_SEQ
     return seq[(((sk.set and sk.set.index or 0) + (sk.testOffset or 0) + offset) % #seq) + 1]
 end
@@ -1043,6 +1052,9 @@ local function feed(sk, how)
     local H, P, O = live(sk)
     if sk.test then
         local hv, pv = testValue(sk, 0), testValue(sk, 3)
+        -- Testfolge -> Effekt an der Testroehre (nie von echten Ereignissen): Fallen = Treffer, Steigen = Heilung
+        if how == "health" and not sk.preview and Fx then Fx.TestStep(H, sk.testPrev, hv) end
+        sk.testPrev = hv
         for _, x in ipairs({ { H, hv }, { P, pv } }) do
             if x[1] then
                 if how == "snap" then
@@ -1090,6 +1102,7 @@ end
 
 -- Anwenden / Zurueckstellen -------------------------------------------------------------------------------------------------
 local function hideTubes(e)
+    Liquid.SetFx(e.health, nil, false, false) -- Effekte aus, Einheit loesen (LiquidFx)
     Liquid.Hide(e.health)
     Liquid.Hide(e.power)
     if e.vh then
@@ -1106,6 +1119,7 @@ local function release(sk)
     e.holder:Hide()
     e.holder:SetAlpha(1)
     e.still = false
+    Liquid.SetFx(e.health, nil, false, false) -- Pool-Kachel: keine Bindung an die alte Einheit
     sk.entry = nil
     sk.state = nil
     G.assigned = math.max(0, G.assigned - 1)
@@ -1482,7 +1496,7 @@ local function newSet(parent, geo, anchor, preview)
             local root = sampleRoot(self.parent, geo.w, geo.h)
             self.anchor(root, i)
             local sk = { id = Raid.ID, group = "raid", root = root, slot = (preview and "preview#" or "test#") .. i, hidden = {},
-                hiddenCount = 0, applied = false, test = true, preview = preview, unit = "player", testOffset = (i - 1) * 2,
+                hiddenCount = 0, applied = false, test = true, preview = preview, unit = "player", testOffset = preview and (i - 1) * 2 or i - 1,
                 set = self }
             sk.entry = newEntry(root)
             self.roots[i], self.sks[i] = root, sk

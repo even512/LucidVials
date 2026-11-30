@@ -862,6 +862,7 @@ end
 
 function Liquid.SetLevel(lb, level)
     level = math.max(0, math.floor(level))
+    lb.level = level -- gemerkt fuer spaet angelegte Effekte (Liquid.EnsureFx)
     lb.root:SetFrameLevel(level)
     lb.trail:SetFrameLevel(level)
     lb.bar:SetFrameLevel(level)
@@ -896,6 +897,37 @@ end
 --- Schlieren an/aus (nur Spieler-Leben)
 function Liquid.SetFx(lb, role, on, debuffs)
     if lb.fx then ns.LiquidFx.Configure(lb, role, on, debuffs) end
+end
+
+--- Effekte einer Gruppen-/Raidroehre (LiquidFx.ConfigureGroup): role "party-health"|"raid-health" (echt, mit unit) bzw.
+--- "party-test"|"raid-test" (Testroehre), hit/heal = Treffer-/Heil-Effekte; beides aus oder role nil = alles aus
+function Liquid.SetFxGroup(lb, role, hit, heal, unit)
+    ns.LiquidFx.ConfigureGroup(lb, role, hit, heal, unit)
+end
+
+--- Effekte nachtraeglich anlegen: Kachel-Roehren (opts.lite, Raid) haben ab Werk keine, die schmale Fassung (nur Treffer und Heilung)
+--- entsteht beim ersten Bedarf (LiquidFx.ConfigureGroup). Legt fuer die Effekte im Glas die fehlende Maske an, merkt sich Lage
+--- und Ebene der Roehre. Liefert true, wenn die Roehre Effekte hat.
+function Liquid.EnsureFx(lb)
+    if lb.fx then return true end
+    if not (lb.lite and ns.LiquidFx and ns.LiquidFx.AttachSlim) then return false end
+    if not lb.topMask then
+        lb.topMask = newMask(lb.top, Liquid.MASK_TEX)
+        if lb.topMask then
+            if lb.maskPath then pcall(lb.topMask.SetTexture, lb.topMask, lb.maskPath, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
+            local u = lb.under or 0
+            lb.topMask:ClearAllPoints()
+            lb.topMask:SetPoint("TOPLEFT", lb.root, "TOPLEFT", -u, 0)
+            lb.topMask:SetPoint("BOTTOMRIGHT", lb.root, "BOTTOMRIGHT", u, 0)
+        end
+    end
+    ns.LiquidFx.AttachSlim(lb)
+    if lb.w then ns.LiquidFx.Layout(lb) end
+    if lb.level then ns.LiquidFx.SetLevel(lb, lb.level) end
+    -- Anker-Bar auf den aktuellen Stand bringen (Werte nur durchgereicht, secret erlaubt, ohne Vergleich; fehlt einer, faengt pcall ab)
+    ns.LiquidFx.OnMax(lb, lb.lastMax)
+    ns.LiquidFx.OnSnapValue(lb, lb.lastValue)
+    return true
 end
 
 --- Farbe: tint = { tex = "color"|"mono", color = {r,g,b}, base = {r,g,b} (optional) }

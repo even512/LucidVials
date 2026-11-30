@@ -33,6 +33,14 @@ Skin.TOT_POLL = 0.25             -- s, Abfrage des Ziels des Ziels
 Skin.TEST_STEP = 1.6             -- s je Testwert
 Skin.TEST_MAX = 100
 Skin.TEST_SEQ = { 100, 72, 78, 41, 46, 88, 18, 25, 64, 100 } -- Testwerte (Leben); Ressource laeuft versetzt
+-- Testwertfolge von /vials test gruppe|raid (Delta Effekte Gruppe & Raid): 4 Schritte x TEST_STEP = 6,4 s, danach beginnt sie exakt von
+-- vorn (nahtlose Schleife fuer GIFs). Fallen loest einen Treffer aus, Steigen eine Heilung (LiquidFx.TestStep); jede Kachel/jeder
+-- Rahmen laeuft um einen Schritt versetzt.
+Skin.GROUP_TEST_SEQ = { 100, 58, 31, 100 }
+function Skin.GroupTestValue(index)
+    local seq = Skin.GROUP_TEST_SEQ
+    return seq[(index % #seq) + 1]
+end
 Skin.TEST_SLOSH = { "run", "turn", "jump" } -- Testmodus: simulierte Bewegung je Testschritt (reihum), damit es im Stand schwappt
 -- Testmodus: Schwaechungs-Schlieren je Testschritt (reihum), Heilung/Treffer folgen den Testwerten
 Skin.TEST_DEBUFFS = { {}, { "Poison" }, { "Poison", "Curse" }, { "Magic", "Disease", "Curse", "Poison" }, { "Magic" } }
@@ -1286,6 +1294,10 @@ function Skin.Debug()
             tostring(ids.Magic), tostring(ids.Curse), tostring(ids.Disease), tostring(ids.Poison))
         if type(ns.LiquidFx.DebugLines) == "function" then
             for _, l in ipairs(ns.LiquidFx.DebugLines()) do ns.Print(l) end
+        end
+        if type(ns.LiquidFx.GroupInfo) == "function" then
+            local bound, events = ns.LiquidFx.GroupInfo() -- UNIT_COMBAT der Gruppen-/Raidroehren (Delta Effekte Gruppe & Raid)
+            ns.Print("frames.fx.gruppe einheiten=%d ereignisse=%d", bound, events)
         end
     end
     local fs = ns.LiquidFizz and ns.LiquidFizz.State()
