@@ -9,6 +9,10 @@ local Config, W = ns.Config, ns.Widgets
 local L = ns.L
 local C = W.COLORS
 
+-- Zweispalten-Haken: Platz je Spalte (linke Spalte bei x 394 bis zur rechten bei x 570, rechte bis Seitenrand 740); laengere
+-- Beschriftungen brechen darin um, statt ins Nachbar-Kaestchen zu laufen
+local COL_L, COL_R = 570 - 394, 740 - 570
+
 local function pctFmt(v) return ("%d %%"):format(v) end
 local function pct100(x) return math.floor(x * 100 + 0.5) end
 
@@ -50,36 +54,36 @@ Config.RegisterPage("liquid", {
         })
         W.Tooltip(page.style, function() return L.UI_FRAMES_STYLE, L.UI_FRAMES_STYLE_TIP end)
         page.smooth = W.CheckAt(page, L.UI_FRAMES_SMOOTH, L.UI_FRAMES_SMOOTH_TIP, 394, -96,
-            function(v) setLiquid(page, "smooth", v) end)
+            function(v) setLiquid(page, "smooth", v) end, COL_L)
         page.trail = W.CheckAt(page, L.UI_FRAMES_TRAIL, L.UI_FRAMES_TRAIL_TIP, 570, -96,
-            function(v) setLiquid(page, "trail", v) end)
+            function(v) setLiquid(page, "trail", v) end, COL_R)
         page.fx = W.CheckAt(page, L.UI_FRAMES_FX, L.UI_FRAMES_FX_TIP, 394, -122,
-            function(v) setLiquid(page, "fx", v) end)
+            function(v) setLiquid(page, "fx", v) end, COL_L)
         page.debuffs = W.CheckAt(page, L.UI_FRAMES_DEBUFFS, L.UI_FRAMES_DEBUFFS_TIP, 570, -122,
-            function(v) setLiquid(page, "debuffs", v) end)
+            function(v) setLiquid(page, "debuffs", v) end, COL_R)
         -- Regeneration deutlich zeigen: eine Einstellung fuer alle (wirkt nur an der eigenen Mana-Roehre)
         page.regenPulse = W.CheckAt(page, L.UI_LIQUID_REGEN, L.UI_LIQUID_REGEN_TIP, 394, -148,
-            function(v) setGlobal(page, "regenPulse", v) end)
+            function(v) setGlobal(page, "regenPulse", v) end, COL_L)
         -- Hotfix 1.1.3, ebenfalls fuer alle: Countdown bis zur Regeneration (Sekunden nur mit Countdown bedienbar) und die
         -- Staerke der Heil-Vorschau (50-200 %, Kerbe am Standard 100 % = bisherige Optik)
         page.regenCountdown = W.CheckAt(page, L.UI_LIQUID_COUNTDOWN, L.UI_LIQUID_COUNTDOWN_TIP, 394, -174,
-            function(v) setGlobal(page, "regenCountdown", v) end)
+            function(v) setGlobal(page, "regenCountdown", v) end, COL_L)
         page.regenSeconds = W.CheckAt(page, L.UI_LIQUID_SECONDS, L.UI_LIQUID_SECONDS_TIP, 570, -174,
-            function(v) setGlobal(page, "regenSeconds", v) end)
+            function(v) setGlobal(page, "regenSeconds", v) end, COL_R)
         page.healStrength = W.SliderAt(page, L.UI_LIQUID_HEAL_STRENGTH, L.UI_LIQUID_HEAL_STRENGTH_TIP, 4, -148, 50, 200, 10,
             pctFmt, function(v) setGlobal(page, "healStrength", v / 100) end)
         -- 5-Sekunden-Regel (1.2.0, ebenfalls fuer alle): nur bei Manakosten, Darstellung Ring/Toenung/beides, Toenungs-Stil, Glanz.
         -- Stil und Glanz gelten nur mit "Countdown bis zur Regeneration" (Hauptschalter der Anzeige)
         page.regenCostOnly = W.CheckAt(page, L.UI_LIQUID_COSTONLY, L.UI_LIQUID_COSTONLY_TIP, 394, -200,
-            function(v) setGlobal(page, "regenCostOnly", v) end)
+            function(v) setGlobal(page, "regenCostOnly", v) end, COL_L)
         page.regenGleam = W.CheckAt(page, L.UI_LIQUID_GLEAM, L.UI_LIQUID_GLEAM_TIP, 570, -200,
-            function(v) setGlobal(page, "regenGleam", v) end)
+            function(v) setGlobal(page, "regenGleam", v) end, COL_R)
         page.regenRing = W.CheckAt(page, L.UI_LIQUID_RING, L.UI_LIQUID_RING_TIP, 4, -200,
-            function(v) setGlobal(page, "regenRing", v) end)
+            function(v) setGlobal(page, "regenRing", v) end, 106)
         page.regenTint = W.CheckAt(page, L.UI_LIQUID_TINT, L.UI_LIQUID_TINT_TIP, 110, -200,
-            function(v) setGlobal(page, "regenTint", v) end)
+            function(v) setGlobal(page, "regenTint", v) end, 140)
         page.regenGlow = W.CheckAt(page, L.UI_LIQUID_GLOW, L.UI_LIQUID_GLOW_TIP, 250, -200,
-            function(v) setGlobal(page, "regenGlow", v) end)
+            function(v) setGlobal(page, "regenGlow", v) end, 140)
         W.Label(page, L.UI_LIQUID_TINTMODE, 4, -232)
         page.regenTintMode = W.Dropdown(page, 170, function(v) setGlobal(page, "regenTintMode", v) end)
         page.regenTintMode:SetPoint("TOPLEFT", 200, -228)

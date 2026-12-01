@@ -120,12 +120,15 @@ Config.RegisterPage("text", {
         ho:SetPoint("TOPLEFT", 0, -332)
         page.more = {
             deadText = W.CheckAt(page, L.UI_TEXT_DEAD, L.UI_TEXT_DEAD_TIP, 0, -358,
-                function(v) Tab.Set(page, "text.deadText", v) end),
+                function(v) Tab.Set(page, "text.deadText", v) end, 360),
         }
         page.more.totNumbers = W.CheckAt(page, L.UI_TEXT_TOT, L.UI_TEXT_TOT_TIP, 370, -358,
-            function(v) Tab.Set(page, "text.totNumbers", v) end)
+            function(v) Tab.Set(page, "text.totNumbers", v) end, 370)
+        page.more.petNumbers = W.CheckAt(page, L.UI_TEXT_PET, L.UI_TEXT_PET_TIP, 0, -384,
+            function(v) Tab.Set(page, "text.petNumbers", v) end)
         page.more.deadText:SetDefault("text.deadText")
         page.more.totNumbers:SetDefault("text.totNumbers")
+        page.more.petNumbers:SetDefault("text.petNumbers")
         page.moreNote = W.Text(page, "GameFontHighlightSmall", C.muted)
         page.moreNote:SetPoint("TOPLEFT", 4, -358)
         page.moreNote:SetWidth(740)

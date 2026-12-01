@@ -2,7 +2,7 @@
 -- "fuer alle" und optional einen Eigenwert je Rahmen haben. Reine Daten-Logik ohne Frames; Skin.lua reicht die Funktionen
 -- als Skin.Defaults/Validate/RegisterArea/GetConfig/Set/SetOverride/HasOverride nach aussen.
 --
--- Aufbau:  { enabled, frames = { player, target, tot, party, raidparty, raid }, xp, altMana, auraSize, party = { look },
+-- Aufbau:  { enabled, frames = { player, target, tot, focus, focustarget, pet, party, raidparty, raid }, xp, altMana, auraSize, party = { look },
 --            raidparty = { look, <Kachel> }, raid = { look, <Kachel> },   (Kachel: Schema.TILE_DEFAULT)
 --            liquid = {...}, text = {...}, font = {...}, portrait = {...},          -- "fuer alle"
 --            per = { player = { <bereich> = {...} }, target = ..., tot = ..., party = ... } } -- Eigenwert je Rahmen (fehlt = erbt)
@@ -26,19 +26,21 @@ local Store = ns.Store
 local Schema = {}
 ns.UnitFrameSchema = Schema
 
-Schema.FRAMES = { "player", "target", "tot", "party", "raid" }
-local FRAME_SET = { player = true, target = true, tot = true, party = true, raid = true }
+-- 1.2.3 (Teil P/F): Fokus (focus, Ziel-Optik), Fokus-Ziel (focustarget, wie das ToT) und Begleiter (pet, ToT-Stil), ab Werk an
+Schema.FRAMES = { "player", "target", "tot", "focus", "focustarget", "pet", "party", "raid" }
+local FRAME_SET = { player = true, target = true, tot = true, focus = true, focustarget = true, pet = true, party = true, raid = true }
 Schema.FRAME_SET = FRAME_SET
 -- Schalter unter frames (Rahmen bzw. Rahmengruppen); raidparty hat keinen eigenen Eintrag im Rahmen-Waehler (nutzt "raid")
-local SWITCHES = { player = true, target = true, tot = true, party = true, raidparty = true, raid = true }
+local SWITCHES = { player = true, target = true, tot = true, focus = true, focustarget = true, pet = true, party = true,
+    raidparty = true, raid = true }
 Schema.SWITCHES = SWITCHES
 -- Bereiche aus dem Vertrag (werden ohne Anmeldung durchgereicht), in dieser Reihenfolge
 Schema.CONTRACT_AREAS = { liquid = true, text = true, font = true, portrait = true }
--- Rahmen mit Eigenwert je Bereich (fehlt = alle drei); das Ziel des Ziels hat immer das statische Portrait
+-- Rahmen mit Eigenwert je Bereich (fehlt = alle); das Ziel des Ziels und das Fokus-Ziel haben immer das statische Portrait
 -- Texte und Schrift ohne "raid": an Compact-Rahmen bleiben Name und Statustext Blizzard (nur SetAlpha an Blizzard-Teilen)
-Schema.AREA_FRAMES = { portrait = { player = true, target = true, party = true },
-    text = { player = true, target = true, tot = true, party = true },
-    font = { player = true, target = true, tot = true, party = true } }
+Schema.AREA_FRAMES = { portrait = { player = true, target = true, focus = true, pet = true, party = true },
+    text = { player = true, target = true, tot = true, focus = true, focustarget = true, pet = true, party = true },
+    font = { player = true, target = true, tot = true, focus = true, focustarget = true, pet = true, party = true } }
 Schema.SHARED_ELEMENT = "xp" -- text/font-Element, das nur "fuer alle" gilt (die XP-Roehre ist kein Rahmen)
 -- Felder auf oberster Ebene, die keine Bereiche sind
 -- altMana: Mana-Roehre in Gestalt (AltMana.lua), gilt nur "fuer alle" wie xp
@@ -65,6 +67,11 @@ Schema.GROUP_FX = { hitFx = true, healFx = true, trailFx = true }
 -- Roehre stehen; healerTrailHold = Haltezeit in Sekunden (1..5, Standard 2), danach fliesst die Spur ab. Wirkt bei Optik "full" und "lite".
 Schema.HEALER_HOLD = { 1, 5 }
 Schema.HEALER_HOLD_DEFAULT = 2
+-- Lebenstext der Gruppenrahmen (Delta 1.2.3 H5), je Rahmengruppe (party, raidparty, raid): blizzard (Standard) = Blizzards Einstellung
+-- (klassische Gruppe: CVar statusText/statusTextDisplay samt Maus-Verhalten, Raid und Gruppe im Schlachtzugstil: raidFramesHealthText),
+-- off = keiner, percent = Prozent, value = aktueller Wert, missing = fehlendes Leben
+Schema.HEALTH_TEXT = { blizzard = true, off = true, percent = true, value = true, missing = true }
+Schema.HEALTH_TEXT_DEFAULT = "blizzard"
 
 -- Zier der klassischen Gruppe (Anhang R, Party.lua), je ein Schalter, ab Werk alle an: Rollen-Plakette (role), Klassen-Edelstein
 -- (gem), Stufe am Ring (level), Auren in runder Bronzefassung (auras). Gilt nur "fuer alle" (wie party.look).
@@ -129,7 +136,7 @@ end
 --- Einstellungen einer Rahmengruppe pruefen: bereinigte Kopie und das erste ungueltige Feld
 local function validateGroup(name, x)
     local out = { look = Schema.GROUP_LOOK[name], hitFx = true, healFx = true, trailFx = true, healerTrail = false,
-        healerTrailHold = Schema.HEALER_HOLD_DEFAULT }
+        healerTrailHold = Schema.HEALER_HOLD_DEFAULT, healthText = Schema.HEALTH_TEXT_DEFAULT }
     if name == "party" then
         for k in pairs(PARTY_PART_SET) do out[k] = true end
         out.roleSize = Schema.ROLE_SIZE_DEFAULT
@@ -146,6 +153,8 @@ local function validateGroup(name, x)
             if type(v) == "boolean" then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif k == "healerTrail" then
             if type(v) == "boolean" then out[k] = v elseif not bad then bad = name .. "." .. k end
+        elseif k == "healthText" then
+            if type(v) == "string" and Schema.HEALTH_TEXT[v] then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif k == "healerTrailHold" then
             local R = Schema.HEALER_HOLD
             if type(v) == "number" and v == v and v >= R[1] and v <= R[2] then out[k] = v elseif not bad then bad = name .. "." .. k end
@@ -273,7 +282,8 @@ Schema.RegisterArea("liquid", { defaults = Schema.LiquidDefaults, validate = Sch
 
 -- Abschnitt ---------------------------------------------------------------------------------------------------------------
 function Schema.Defaults()
-    local out = { enabled = true, frames = { player = true, target = true, tot = true, party = true, raidparty = false, raid = false },
+    local out = { enabled = true, frames = { player = true, target = true, tot = true, focus = true, focustarget = true, pet = true,
+        party = true, raidparty = false, raid = false },
         xp = true, altMana = true, combatGlow = false, auraSize = Schema.AURA_SIZE.default, party = (validateGroup("party", {})),
         raidparty = (validateGroup("raidparty", {})), raid = (validateGroup("raid", {})) }
     for _, name in ipairs(areaOrder) do out[name] = areas[name].defaults() end

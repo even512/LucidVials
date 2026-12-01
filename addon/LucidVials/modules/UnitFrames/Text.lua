@@ -83,6 +83,9 @@ Text.TEST = {
     player = { health = { 12345, 16842 }, power = { 4210, 6000 } },
     target = { health = { 84210, 120000 }, power = { 35, 100 } },
     tot = { health = { 2500, 5000 }, power = { 80, 100 } },
+    focus = { health = { 61200, 90000 }, power = { 70, 100 } },
+    focustarget = { health = { 3100, 5000 }, power = { 60, 100 } },
+    pet = { health = { 3400, 4200 }, power = { 55, 100 } },
     xp = { 4200, 9800, 1500 },
 }
 Text.TEST_FORMAT, Text.TEST_DISPLAY = "numPercent", "glass"
@@ -100,7 +103,8 @@ function Text.Defaults()
         power = { format = "blizzard", display = "glass", color = "light", place = "blizzard" },
         xp = { curmax = false, percent = false, remaining = false, rested = false },
         deadText = false,
-        totNumbers = true } -- Zahlen am Ziel des Ziels (Standard an = wie bisher); nur "fuer alle" -- Blizzards "Tot"-Text zeigen (Standard aus: leere Roehre und graues Portrait genuegen); nur "fuer alle"
+        totNumbers = true, -- Zahlen am Ziel des Ziels und am Fokus-Ziel (Standard an = wie bisher); nur "fuer alle"
+        petNumbers = true } -- Zahlen am Begleiter (1.2.3, Standard an); nur "fuer alle" -- Blizzards "Tot"-Text zeigen (Standard aus: leere Roehre und graues Portrait genuegen); nur "fuer alle"
 end
 
 local function pick(v, set, default)
@@ -128,12 +132,13 @@ function Text.Validate(t)
     end
     if type(t.deadText) == "boolean" then out.deadText = t.deadText end
     if type(t.totNumbers) == "boolean" then out.totNumbers = t.totNumbers end
+    if type(t.petNumbers) == "boolean" then out.petNumbers = t.petNumbers end
     return out
 end
 
 Skin.RegisterArea("text", { defaults = Text.Defaults, validate = Text.Validate })
 
---- wirksamer Bereich fuer einen Rahmen ("player"|"target"|"tot"|"xp"); Fehler => Standard (nichts wird angefasst)
+--- wirksamer Bereich fuer einen Rahmen (Skin.FRAMES-Id oder "xp"); Fehler => Standard (nichts wird angefasst)
 function Text.Config(frameId)
     local ok, c = pcall(frameId and Skin.GetFrameConfig or Skin.GetConfig, frameId) -- ohne Rahmen: "fuer alle"
     local t = ok and type(c) == "table" and c.text or nil
@@ -204,7 +209,7 @@ end
 local testOn = false
 local TEST = {}
 local function testPair(unit, kind)
-    local id = unit == "targettarget" and "tot" or unit
+    local id = (unit == "targettarget" and "tot") or unit
     local t = Text.TEST[id] or Text.TEST.player
     return t[kind] or t.health
 end
@@ -309,6 +314,41 @@ function Text.BlizzardMode()
     return "NUMERIC"
 end
 
+-- Lebenstext der Gruppenrahmen (Delta 1.2.3 H5) -----------------------------------------------------------------------------
+-- Einstellung je Rahmengruppe (party, raidparty, raid): group.healthText = blizzard | off | percent | value | missing.
+-- "blizzard" folgt Blizzards Einstellung: die klassische Gruppe zeigt Blizzards eigenen Statustext (CVar statusText samt
+-- Maus-Verhalten und statusTextDisplay; Lucid fasst ihn nicht an), Raid und Gruppe im Schlachtzugstil folgen der CVar
+-- raidFramesHealthText (none | health | losthealth | perc); Lucid versteckt dort Blizzards Statustext und zeichnet selbst.
+Text.GROUP_HEALTH = { percent = "blizzPercent", value = "blizzValue", missing = "deficit" } -- Modus -> Format der Kette
+Text.RAID_CVAR = "raidFramesHealthText"
+Text.RAID_MODES = { none = "off", health = "value", losthealth = "missing", perc = "percent" }
+Text.GROUP_CVARS = { raidframeshealthtext = true } -- klein geschrieben (CVAR_UPDATE)
+
+--- Blizzards Gesundheitstext der Raid-Rahmen als Modus: "off" | "value" | "missing" | "percent"; unlesbar => "off" (Standard none)
+function Text.RaidBlizzardMode()
+    local v = cvar(Text.RAID_CVAR)
+    return v and Text.RAID_MODES[v:lower()] or "off"
+end
+
+--- gespeicherte Einstellung einer Rahmengruppe: "blizzard" | "off" | "percent" | "value" | "missing" (ungueltig => "blizzard")
+function Text.GroupSetting(group)
+    local ok, c = pcall(Skin.GetConfig)
+    local g = ok and type(c) == "table" and c[group] or nil
+    local v = type(g) == "table" and g.healthText or nil
+    local valid = ns.UnitFrameSchema and ns.UnitFrameSchema.HEALTH_TEXT
+    if type(v) == "string" and valid and valid[v] then return v end
+    return "blizzard"
+end
+
+--- wirksamer Lebenstext einer Gruppe: "off" | "percent" | "value" | "missing"; nil = Blizzards eigener Text bleibt unberuehrt
+--- (klassische Gruppe mit "Blizzard-Einstellung")
+function Text.GroupHealthMode(group)
+    local s = Text.GroupSetting(group)
+    if s ~= "blizzard" then return s end
+    if group == "party" then return nil end
+    return Text.RaidBlizzardMode()
+end
+
 --- Blizzard-Muster: Format aus Blizzards Statustext-Einstellung (Text.BlizzardMode). Beides = Prozent + Zahl (Ressource nur bei
 --- Mana, sonst wie Blizzard nur die aktuelle Zahl); Zahl, Keiner und Unbekanntes = aktuell / max. Zahlen und Prozent wie
 --- Blizzards TextStatusBar (AbbreviateLargeNumbers, aufgerundet, "%" ohne Leerzeichen).
@@ -382,6 +422,31 @@ end
 local function noMax(api, src, kind, pt)
     local ok, m = pcall(api.max, src, kind, pt)
     return ok and Compat.Num(m) == 0
+end
+
+--- Lebenstext einer Gruppen-Kachel (Raid.lua) in fs schreiben; derselbe secret-sichere Weg wie die Zahlen der Roehren (Rohwert
+--- nur an Blizzards Format-APIs und SetFormattedText, nie verglichen oder gerechnet). mode = "percent" | "value" | "missing";
+--- unit = Einheit, oder values = { health = { aktuell, max } } (Test/Vorschau, lesbar). true, wenn die Kette lief.
+function Text.SetGroupHealth(fs, mode, unit, values)
+    local fmt = Text.GROUP_HEALTH[mode]
+    if not fmt then
+        pcall(fs.SetText, fs, "")
+        return false
+    end
+    local api, src = LIVE, unit
+    if values then api, src = VALUES, values end
+    if noMax(api, src, "health", nil) then
+        pcall(fs.SetText, fs, "")
+        return true
+    end
+    local ok, pat, n, a, b = pcall(compose, api, src, "health", fmt, nil)
+    if ok then
+        ok = pcall(function()
+            if n == 2 then fs:SetFormattedText(pat, a, b) else fs:SetFormattedText(pat, a) end
+        end)
+    end
+    if not ok then pcall(fs.SetText, fs, "") end
+    return ok
 end
 
 --- Wert einer Roehre setzen (secret-sicher). Liefert true, wenn die Kette lief.
@@ -895,12 +960,17 @@ function Text.Attach(sk, frameId)
     st.frameId = frameId or sk.id
     local cfg = Text.Config(st.frameId)
     local both = Text.BlizzardMode() == "BOTH"
-    local noNums = st.frameId == "tot" and Text.Config().totNumbers == false -- Zahlen am Ziel des Ziels aus (auch Blizzards)
+    -- Zahlen am Ziel des Ziels/Fokus-Ziel bzw. am Begleiter aus (auch Blizzards)
+    local noNums = ((st.frameId == "tot" or st.frameId == "focustarget") and Text.Config().totNumbers == false)
+        or (st.frameId == "pet" and Text.Config().petNumbers == false)
+    -- klassische Gruppe (1.2.3 H5): party.healthText ausser "Blizzard-Einstellung" ersetzt das Format des Lebens (aus/Prozent/Wert/fehlend)
+    local groupMode = st.frameId == "party" and Text.GroupSetting("party") or "blizzard"
     if not st.values then hideDead(st, sk, Text.Config().deadText == true) end -- Vorschau hat keinen Blizzard-Rahmen
     for _, kind in ipairs(Text.BARS) do
         local c = cfg[kind]
         local fmt, display = c.format, c.display
         if noNums then fmt = "off" end
+        if kind == "health" and groupMode ~= "blizzard" then fmt = groupMode == "off" and "off" or Text.GROUP_HEALTH[groupMode] end
         local mirror, color, anchor, split = false, c.color, nil, false
         if st.values then -- Vorschau: kein Blizzard-Text da, "Wie Blizzard" spiegelt Blizzards Einstellung in seiner Schrift
             if fmt == "blizzard" then
@@ -932,7 +1002,7 @@ function Text.Attach(sk, frameId)
             end
             e.fmt, e.display, e.color, e.values, e.mirror = fmt, display, color, st.values, mirror
             e.anchor, e.split, e.sk = anchor, split, sk
-            e.zeroBlank = mirror and sk.id == "target" -- Blizzards Zielrahmen: Wert 0 zeigt nichts
+            e.zeroBlank = mirror and (sk.id == "target" or sk.id == "focus") -- Blizzards Ziel-/Fokusrahmen: Wert 0 zeigt nichts
             layoutEntry(e, st.frameId)
             pcall(e.frame.SetClipsChildren, e.frame, anchor == nil) -- Blizzards Lage darf unter der Roehre liegen
             e.frame:Show()
@@ -1171,7 +1241,7 @@ Compat.TryOn("PLAYER_ENTERING_WORLD", function()
     end
 end)
 Compat.TryOn("UNIT_DISPLAYPOWER", function(_, unit)
-    if type(unit) == "string" and not Compat.IsSecret(unit) and (unit == "player" or unit == "target") then Text.RefreshAll() end
+    if type(unit) == "string" and not Compat.IsSecret(unit) and (unit == "player" or unit == "target" or unit == "focus" or unit == "pet") then Text.RefreshAll() end
 end)
 
 Skin.OnConfigChanged(function(_, area)
@@ -1179,7 +1249,11 @@ Skin.OnConfigChanged(function(_, area)
 end)
 
 Compat.TryOn("CVAR_UPDATE", function(_, name)
-    if type(name) == "string" and not Compat.IsSecret(name) and Text.STATUS_CVARS[name:lower()] then Text.RefreshAll() end
+    if type(name) ~= "string" or Compat.IsSecret(name) then return end
+    local key = name:lower()
+    if Text.STATUS_CVARS[key] then Text.RefreshAll() end
+    -- Raid-Gesundheitstext (1.2.3 H5): Raid und Gruppe im Schlachtzugstil zeichnen ihn selbst (Raid.lua), live nachziehen
+    if Text.GROUP_CVARS[key] and Skin.Raid and Skin.Raid.RefreshHealthText then pcall(Skin.Raid.RefreshHealthText) end
 end)
 
 -- /vials test zahlen ---------------------------------------------------------------------------------------------------------

@@ -232,7 +232,8 @@ function Fonts.IsKnown(name)
 end
 
 -- Anwenden ------------------------------------------------------------------------------------------------------------------
---- Wirksame Einstellung eines Elements fuer einen Rahmen ("player"|"target"|"tot", "xp" oder nil = fuer alle): geprueft, nie nil
+--- Wirksame Einstellung eines Elements fuer einen Rahmen (Skin.FRAMES: player, target, tot, focus, focustarget, pet; "xp" oder
+--- nil = fuer alle): geprueft, nie nil
 function Fonts.Spec(element, frameId)
     if not ELEMENT_SET[element] then return nil end
     local Skin = ns.UnitFrameSkin
@@ -283,7 +284,8 @@ local function applySpec(fs, spec, size)
     return used ~= nil, used
 end
 
---- Schrift, Groesse, Kontur und Schatten eines Textelements auf einen FontString anwenden. frameId: "player"|"target"|"tot"|"xp"
+--- Schrift, Groesse, Kontur und Schatten eines Textelements auf einen FontString anwenden. frameId: Skin.FRAMES-Id (auch focus,
+--- focustarget, pet), "xp"
 --- oder nil (fuer alle). autoSize: Groesse, wenn das Element auf Auto steht (heutige Groesse des Aufrufers).
 function Fonts.Apply(fs, element, frameId, autoSize, mono)
     local spec = Fonts.Spec(element, frameId)

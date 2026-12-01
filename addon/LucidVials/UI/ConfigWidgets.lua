@@ -440,6 +440,7 @@ end
 -- Die Box liegt in check-off/check-on links unten (der Haken ragt rechts oben heraus); die Texturen werden um CHECK_LIFT nach
 -- oben geschoben, damit die Box senkrecht mittig zum Klickfeld und zur Beschriftung steht
 local CHECK_SIZE, CHECK_LIFT = 22, 2
+W.CHECK_GAP = 10 -- Mindestabstand zwischen Beschriftung und naechstem Element (Spalten-Reihen)
 local function placeCheckTex(t)
     if not (t and t.ClearAllPoints) then return end
     t:ClearAllPoints()
@@ -473,6 +474,16 @@ function W.Check(parent, label, onChange)
         if onChange then onChange(self:GetChecked() and true or false) end
     end)
     cb.SetValue = function(self, v) self:SetChecked(v and true or false) end
+    --- Beschriftungsbreite begrenzen (Zweispalten-Reihen): laengerer Text bricht um (hoechstens zwei Zeilen), statt in das
+    --- Nachbar-Kaestchen zu laufen
+    cb.SetLabelWidth = function(self, w)
+        local fs = self.label
+        if not (w and w > 8 and fs) then return end
+        fs:SetWidth(w)
+        if fs.SetWordWrap then fs:SetWordWrap(true) end
+        if fs.SetMaxLines then fs:SetMaxLines(2) end
+        if fs.SetJustifyV then fs:SetJustifyV("MIDDLE") end
+    end
     --- Standardwert (Pfad wie bei Skin.Set oder Funktion): Tooltip-Zeile "Standard: an/aus"
     cb.SetDefault = function(self, src)
         self.defaultGetter = defaultGetter(self, src)
@@ -901,9 +912,12 @@ function W.Note(page, x, y, width, font, c)
 end
 
 --- Haken an Position x, y mit optionalem Tooltip
-function W.CheckAt(page, text, tip, x, y, onChange)
+--- maxW (optional): Platz bis zum naechsten Element rechts (Spalten-Abstand); die Beschriftung bekommt davon die Breite
+--- ohne Kaestchen und Abstand und bricht darin um
+function W.CheckAt(page, text, tip, x, y, onChange, maxW)
     local cb = W.Check(page, text, onChange)
     cb:SetPoint("TOPLEFT", x, y)
+    if maxW then cb:SetLabelWidth(maxW - CHECK_SIZE - W.CHECK_GAP) end
     if tip then W.Tooltip(cb, function() return text, tip end) end
     return cb
 end
@@ -1022,11 +1036,11 @@ function W.ScrollPage(parent, contentWidth, contentHeight)
 end
 
 -- Rahmen-Waehler (Vertrag V2) ------------------------------------------------------------------------------------
-local SCOPE_FRAMES = { "player", "target", "tot", "party" } -- party: alle klassischen Gruppenrahmen (1.2.0, Party.lua)
+local SCOPE_FRAMES = { "player", "target", "tot", "focus", "focustarget", "pet", "party" } -- party: alle klassischen Gruppenrahmen (1.2.0, Party.lua)
 -- raid: alle Compact-Rahmen (Gruppe im Schlachtzugstil + Schlachtzug, Raid.lua); nur ueber opts.frames (Reiter Fluessigkeit)
-local SCOPE_TEXT = { player = "UI_SCOPE_PLAYER", target = "UI_SCOPE_TARGET", tot = "UI_SCOPE_TOT", party = "UI_SCOPE_PARTY",
-    raid = "UI_SCOPE_RAID" }
-W.SCOPE_FRAMES_LIQUID = { "player", "target", "tot", "party", "raid" }
+local SCOPE_TEXT = { player = "UI_SCOPE_PLAYER", target = "UI_SCOPE_TARGET", tot = "UI_SCOPE_TOT", focus = "UI_SCOPE_FOCUS",
+    focustarget = "UI_SCOPE_FOCUSTARGET", pet = "UI_SCOPE_PET", party = "UI_SCOPE_PARTY", raid = "UI_SCOPE_RAID" }
+W.SCOPE_FRAMES_LIQUID = { "player", "target", "tot", "focus", "focustarget", "pet", "party", "raid" }
 W.scopeChoice = {} -- Bereich -> Rahmen-Id der Wahl (nur diese Sitzung; fehlt = "Fuer alle Rahmen")
 
 --- Rahmen-Waehler oben auf einer Seite (Hoehe 56, Inhalt der Seite beginnt darunter).

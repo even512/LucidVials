@@ -14,11 +14,14 @@ local Tab = {}
 Config.Portrait = Tab
 
 Tab.AREA = "portrait"
-Tab.FRAMES = { "player", "target", "party" } -- das Ziel des Ziels bleibt immer statisch; Gruppe ohne Modell-Stile (Gemaelde)
+-- das Ziel des Ziels und das Fokus-Ziel bleiben immer statisch; Gruppe und Begleiter ohne Modell-Stile (Gemaelde)
+Tab.FRAMES = { "player", "target", "focus", "pet", "party" }
 Tab.LABEL = { static = "PORTRAIT_STYLE_STATIC", painting = "PORTRAIT_STYLE_PAINTING", submerged = "PORTRAIT_STYLE_SUBMERGED",
     model = "PORTRAIT_STYLE_MODEL", modelplain = "PORTRAIT_STYLE_MODELPLAIN", classicon = "PORTRAIT_STYLE_CLASSICON" }
 Tab.DESC = { static = "UI_PORTRAIT_DESC_STATIC", painting = "UI_PORTRAIT_DESC_PAINTING", submerged = "UI_PORTRAIT_DESC_SUBMERGED",
     model = "UI_PORTRAIT_DESC_MODEL", modelplain = "UI_PORTRAIT_DESC_MODELPLAIN", classicon = "UI_PORTRAIT_DESC_CLASSICON" }
+
+Tab.FACING_ROW = 46 -- Hoehe einer Zeile Blickrichtung (Beschriftung + Auswahl)
 
 local function pctFmt(v) return ("%d %%"):format(v) end
 
@@ -52,7 +55,7 @@ local function setAll(page, path, value)
     Config.Refresh()
 end
 
-local FRAME_LABEL_KEY = { player = "UI_FRAMES_PLAYER", target = "UI_FRAMES_TARGET" }
+local FRAME_LABEL_KEY = { player = "UI_FRAMES_PLAYER", target = "UI_FRAMES_TARGET", focus = "UI_FRAMES_FOCUS", pet = "UI_FRAMES_PET" }
 
 --- Auswahlliste: angemeldete Stile; ein gespeicherter, aber nicht angemeldeter Stil (z. B. Modell ohne Modul) bleibt sichtbar, gesperrt
 local function styleOptions(current)
@@ -74,7 +77,8 @@ local function signature(options)
 end
 
 --- Modell gewaehlt, aber gerade im Rueckfall (z. B. fremde Einheit in einer Instanz): Zusatzzeile mit den betroffenen Rahmen
-local FRAME_LABEL = { player = "UI_FRAMES_PLAYER", target = "UI_FRAMES_TARGET", party = "UI_SCOPE_PARTY" }
+local FRAME_LABEL = { player = "UI_FRAMES_PLAYER", target = "UI_FRAMES_TARGET", focus = "UI_FRAMES_FOCUS", pet = "UI_FRAMES_PET",
+    party = "UI_SCOPE_PARTY" }
 local FALLBACK_NOTE = { model = "UI_PORTRAIT_MODEL_FALLBACK", modelplain = "UI_PORTRAIT_MODELPLAIN_FALLBACK" }
 
 --- Rueckfall: "model" laeuft dann als Gemaelde, "modelplain" zeigt im eigenen Rahmen das statische Bild (Zustand still)
@@ -122,43 +126,45 @@ Config.RegisterPage("portrait", {
         local n = 0
         for _, id in ipairs(Tab.FRAMES) do
           local field = Portrait.MIRROR_FIELD[id]
-          if field then -- Blickrichtung gibt es nur fuer Spieler und Ziel (nicht fuer die Gruppe)
+          if field then -- Blickrichtung je Rahmen (nicht fuer die Gruppe); je Zeile zwei Auswahlen, Zeile 2 fuer Fokus/Begleiter
             n = n + 1
-            local x = 300 + (n - 1) * 200
+            local x = 300 + ((n - 1) % 2) * 200
+            local y = -92 - math.floor((n - 1) / 2) * Tab.FACING_ROW
             local flbl = W.Text(page, "GameFontNormalSmall", C.muted)
-            flbl:SetPoint("TOPLEFT", x, -92)
+            flbl:SetPoint("TOPLEFT", x, y)
             flbl:SetText(L.UI_PORTRAIT_FACING .. ": " .. L[FRAME_LABEL_KEY[id]])
             local dd = W.Dropdown(page, 180, function(v)
                 for _, o in ipairs(Tab.FACING) do
                     if o.value == v then setAll(page, "portrait." .. field, o.mirror) end
                 end
             end)
-            dd:SetPoint("TOPLEFT", x, -108)
+            dd:SetPoint("TOPLEFT", x, y - 16)
             dd:SetOptions(fopts)
             dd:SetDefault(function() return facingValue(W.DefaultValue("portrait." .. field)) end)
             W.Tooltip(dd, function() return L.UI_PORTRAIT_FACING, L.UI_PORTRAIT_FACING_TIP end)
             page.facing[id] = dd
           end
         end
+        local dy = -math.floor((n - 1) / 2) * Tab.FACING_ROW -- weitere Zeilen Blickrichtung schieben den Rest nach unten
         page.desc = W.Text(page, "GameFontHighlightSmall", C.text)
-        page.desc:SetPoint("TOPLEFT", 4, -140)
+        page.desc:SetPoint("TOPLEFT", 4, -140 + dy)
         page.desc:SetWidth(700)
         if page.desc.SetJustifyH then page.desc:SetJustifyH("LEFT") end
 
         page.intensity = W.Slider(page, L.UI_PORTRAIT_INTENSITY, 0, 100, 5, 340, pctFmt,
             function(v) set(page, "portrait.intensity", v / 100) end)
-        page.intensity:SetPoint("TOPLEFT", 4, -196)
+        page.intensity:SetPoint("TOPLEFT", 4, -196 + dy)
         W.Tooltip(page.intensity, function() return L.UI_PORTRAIT_INTENSITY, L.UI_PORTRAIT_INTENSITY_TIP end)
         -- Standardwerte aus den Schema-Defaults
         page.style:SetDefault("portrait.style")
         page.intensity:SetDefault("portrait.intensity", function(v) return math.floor(v * 100 + 0.5) end)
 
         page.status = W.Text(page, "GameFontNormalSmall", C.muted)
-        page.status:SetPoint("TOPLEFT", 4, -246)
+        page.status:SetPoint("TOPLEFT", 4, -246 + dy)
         page.status:SetWidth(700)
         if page.status.SetJustifyH then page.status:SetJustifyH("LEFT") end
         page.note = W.Text(page, "GameFontHighlightSmall", C.muted)
-        page.note:SetPoint("TOPLEFT", 4, -274)
+        page.note:SetPoint("TOPLEFT", 4, -274 + dy)
         page.note:SetWidth(700)
         if page.note.SetJustifyH then page.note:SetJustifyH("LEFT") end
         page.note:SetText(L.UI_PORTRAIT_NOTE)

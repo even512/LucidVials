@@ -83,7 +83,13 @@ Deco.GEM_TEST = { 1.0, 0.50, 0.25 }
 -- Auren: Symbolgroesse aus dem Profil (unitframes.auraSize, Skin.AURA_SIZE); gap/rowGap gelten bei refSize und wachsen
 -- proportional mit. Abstand unter der Roehre, Anteil der Innenflaeche fuers Symbol
 -- maxDebuffs/maxBuffs: Rueckfall, wenn Blizzards MAX_TARGET_DEBUFFS/MAX_TARGET_BUFFS fehlen (TargetFrameAuraShared.lua)
-Deco.AURA = { refSize = 18, gap = 2, rowGap = 3, top = 3, iconFill = 1.04, perRowMax = 12, maxDebuffs = 16, maxBuffs = 32 }
+Deco.AURA = { refSize = 18, gap = 2, rowGap = 3, top = 3, iconFill = 1.04, perRowMax = 12, maxDebuffs = 16, maxBuffs = 32,
+    -- neben dem ToT (Blizzard: TargetFrameAuraShared FlowLayoutLineSize 122, Mainline/TargetFrame.lua TOT_AURA_ROW_WIDTH 101,
+    -- NUM_TOT_CONSTRAINED_AURA_ROWS 2): die ersten totRows Reihen sind um blizzLine - totLine kuerzer, alle weiteren voll
+    blizzLine = 122, totLine = 101, totRows = 2, totGap = 3 }
+-- ToT-Rahmen je Rahmen-Id, neben dem die Auren umbrechen (Fokus: FocusFrame.totFrame, folgt mit dem Fokus-Rahmen)
+Deco.TOT_FRAME = { target = function() return Skin.TotRoot and Skin.TotRoot() or nil end,
+    focus = function() return Skin.FocusTotRoot and Skin.FocusTotRoot() or nil end }
 -- Ebenen: Schild = Blizzards Container + shieldLift (ueber dessen Knoepfen), eigener Container = Schild + ownLift;
 -- ohne lesbare Ebene des Blizzard-Containers: Wurzel + levelFallback
 Deco.AURA_LEVEL = { shieldLift = 4, ownLift = 2, levelFallback = 12 }
@@ -100,13 +106,13 @@ Deco.PVP_ATLAS = { Horde = "UI-HUD-UnitFrame-Player-PVP-HordeIcon", Alliance = "
 Deco.PVP_FILE = { Horde = "Interface\\TargetingFrame\\UI-PVP-Horde", Alliance = "Interface\\TargetingFrame\\UI-PVP-Alliance",
     FFA = "Interface\\TargetingFrame\\UI-PVP-FFA" }
 Deco.PVP_FILE_COORD = { 0.05, 0.62, 0.02, 0.62 } -- klassische 64er-Dateien: Wappen oben links
-Deco.PVP_UNIT = { player = "player", target = "target" }
+Deco.PVP_UNIT = { player = "player", target = "target", focus = "focus" }
 -- Ring mit Rohraufnahmen (uf-ring-aufnahme, 512 x 512; Lage in GEO.socket aus scripts/gen-unitframe-media.mjs
 -- socketGeometry: Ringmitte cx/cy und Texturbreite size x Ring-Durchmesser; je Roehre Fenster-Innenkanten top/bot, Haarlinien
 -- rimTop/rimBot, Manschette cuff, Fensterbeginn win, Sockelbeginn sock, Roehrenende endX - Anteile des halben Ring-
 -- Durchmessers zur Ringmitte, Ring rechts wie am Ziel). ids = Rahmen mit Aufnahmen; maxDy = groesster senkrechter Versatz
 -- (Anteil des halben Durchmessers), um den eine Roehre auf ihr Fenster gerueckt wird - mehr => schlichter uf-ring.
-Skin.SOCKET = { path = MEDIA .. "uf-ring-aufnahme", ids = { player = true, target = true }, maxDy = 0.2 }
+Skin.SOCKET = { path = MEDIA .. "uf-ring-aufnahme", ids = { player = true, target = true, focus = true }, maxDy = 0.2 }
 Deco.ENDS_INSET = 0.02    -- Abstand der geraden Kante zum Ring-Innenrand (Anteil des Ringradius), nie ins Portraet
 Deco.ENDS_MAX = 80        -- groesster Versatz eines Roehrenendes (UI); groesser = unbekannter Aufbau, nichts verschieben
 Deco.ENDS_RETRY = 0.5     -- s, erneuter Versuch, wenn die Rechtecke noch nicht lesbar sind (hoechstens ENDS_TRIES)
@@ -118,6 +124,7 @@ Deco.TEST_FRAME = { x = 260, y = 120, w = 170, h = 120 }
 
 local S = { test = nil, tf = nil, errors = {}, errorCount = 0, questPending = false, questieHooked = false,
     questieHidden = setmetatable({}, { __mode = "k" }), questieHiddenN = 0, auraInitFail = false,
+    totHooked = setmetatable({}, { __mode = "k" }),
     auraFrames = setmetatable({}, { __mode = "k" }) } -- Aura-Knoepfe -> { icon, count } (zum Umdimensionieren)
 
 -- Hilfen ----------------------------------------------------------------------------------------------------------------
@@ -144,6 +151,17 @@ local function readFlag(fn, ...)
     local ok, v = pcall(fn, ...)
     if not ok or Compat.IsSecret(v) then return nil end
     return v
+end
+
+--- Einheit eines Rahmens der Ziel-Art (Ziel, Fokus); Testrahmen und Vorschau lesen keine Einheit, Rueckfall "target"
+local function unitOf(sk)
+    if sk.testFrame or sk.preview then return "target" end
+    return Skin.UnitOf and Skin.UnitOf(sk.id) or "target"
+end
+
+--- Rahmen der Ziel-Art (Ziel, Fokus): Zier, Auren, Plakette mit Stein
+local function isTargetKind(sk)
+    return (Skin.KindOf and Skin.KindOf(sk.id) or sk.id) == "target"
 end
 
 local function recordError(err)
@@ -490,7 +508,7 @@ local function buildAuras(sk)
     if type(sortM) == "table" and type(sortD) == "table" and sortM.UnitFrameDebuff and sortD.Normal then
         dOpts.sortMethod, dOpts.sortDirection = sortM.UnitFrameDebuff, sortD.Normal -- eigene Schwaechungen zuerst
     end
-    local okU = call(c, "SetUnit", "target")
+    local okU = call(c, "SetUnit", unitOf(sk))
     local ok1 = call(c, "AddAuraGroup", "debuffs", "HARMFUL", dOpts)
     local ok2 = call(c, "AddAuraGroup", "buffs", "HELPFUL",
         { initializeFrame = initAura, maxFrameCount = auraMax("buffs"), layout = auraLayout(2, true) })
@@ -500,6 +518,7 @@ local function buildAuras(sk)
         return
     end
     sk.auras, sk.auraState, sk.auraHostile, sk.auraSize = c, "ok", true, (auraMetrics())
+    sk.auraCaps = auraMax("debuffs") .. "/" .. auraMax("buffs")
     buildShield(sk, shieldL)
     if S.auraInitFail then auraFallback(sk) end
 end
@@ -527,7 +546,7 @@ function Deco.Build(sk)
     if Skin.SOCKET.ids[sk.id] then sk.socket = newTex(sk.ringFrame, "ARTWORK", Skin.SOCKET.path) end
     buildPvp(sk)
     if Skin.Combat then safe(Skin.Combat.Build, sk) end -- Kampf-Schimmer (Combat.lua, nur Spieler)
-    if sk.id ~= "target" then return end
+    if not isTargetKind(sk) then return end
     buildTarget(sk)
     if not sk.preview then buildAuras(sk) end -- Vorschau: keine Auren (der Container zeigte die des echten Ziels)
 end
@@ -613,20 +632,124 @@ local function resizeAuras(sk, s)
     call(sk.auras, "UpdateAllAuras")
 end
 
+-- ToT neben den Auren (1.2.3 H4) ------------------------------------------------------------------------------------------
+--- Blizzards TargetFrameAuraFlowLayoutMixin:GetMaximumLineSizeForLine: nur die ersten constrainedRows Reihen sind
+--- eingeschraenkt (narrow), alle weiteren haben die volle Breite; narrow = nil => keine Einschraenkung (ToT unsichtbar)
+function Deco.AuraLineSize(line, full, narrow, constrainedRows)
+    if narrow and line <= (constrainedRows or 0) then return narrow end
+    return full
+end
+
+--- Breiten der ersten count Reihen (Blizzards Reihenmodell, fuer Anzeige und Test)
+function Deco.AuraLineSizes(count, full, narrow, constrainedRows)
+    local out = {}
+    for i = 1, count do out[i] = Deco.AuraLineSize(i, full, narrow, constrainedRows) end
+    return out
+end
+
+--- ToT-Rahmen dieses Rahmens (nil = keiner) und ob er gerade sichtbar ist (wie Blizzards IsTargetOfTargetShown)
+local function totOf(sk)
+    local get = Deco.TOT_FRAME[sk.id]
+    if not get then return nil end
+    local ok, f = pcall(get)
+    if ok and type(f) == "table" and not Compat.IsSecret(f) then return f end
+    return nil
+end
+
+local function totShown(tot)
+    local ok, v = call(tot, "IsShown")
+    return ok and not Compat.IsSecret(v) and v == true
+end
+
+--- Reihenbreite neben dem ToT: Blizzards Abzug (122 - TOT_AURA_ROW_WIDTH des Rahmens, Fokus klein 80), zusaetzlich nie ueber
+--- die linke Kante des ToT (Bildschirm-Rechtecke, falls lesbar); mindestens ein Symbol, hoechstens die volle Breite
+local function totNarrow(sk, tot, full, size)
+    local A = Deco.AURA
+    local row = Compat.Num(field(sk.root, "TOT_AURA_ROW_WIDTH")) or Compat.Num(_G.TOT_AURA_ROW_WIDTH) or A.totLine
+    if row < 1 or row > A.blizzLine then row = A.totLine end
+    local narrow = full - (A.blizzLine - row)
+    local lb = sk.mb and sk.power or sk.health
+    local effC, effT = eff(sk.holder), eff(tot)
+    local cl, tl = lb and num(lb.root, "GetLeft"), num(tot, "GetLeft")
+    if cl and tl and effC and effT then
+        local avail = (tl * effT - cl * effC) / effC - A.totGap
+        if avail < narrow then narrow = avail end
+    end
+    return math.max(size, math.min(narrow, full))
+end
+
+--- Eine Breite fuer den Flow-Layout des eigenen Containers. Blizzards Reihenmodell (nur die ersten Reihen kuerzer) laesst
+--- sich dort nicht abbilden: der Layout liegt in Blizzards gesicherter Umgebung (Blizzard_AuraContainer, UseSecureEnvironment)
+--- und kennt nur EINE Hoechstbreite. Mit sichtbarem ToT gilt darum die eingeschraenkte Breite fuer alle Reihen (kein Symbol
+--- unter dem ToT), sonst die volle. Rueckgabe: Breite, eingeschraenkt?
+function Deco.AuraLimit(sk, full, size)
+    local tot = totOf(sk)
+    if not (tot and totShown(tot)) then return full, false end
+    -- eine Breite fuer alle Reihen: das Minimum aus Blizzards Reihenmodell, also die eingeschraenkte Breite
+    return math.min(full, totNarrow(sk, tot, full, size)), true
+end
+
+--- Reihenbreite setzen (nur eigener Container); sk.auraLimit/auraTot fuer /vials debug
+local function applyAuraLine(sk)
+    local c = sk.auras
+    if not c then return end
+    local lb = sk.mb and sk.power or sk.health
+    local size, gap = auraMetrics()
+    local w = lb.w or Skin.SPEC.target.health[1]
+    local limit, tot = Deco.AuraLimit(sk, w, size)
+    -- Umbruch macht Blizzards Flow-Layout an der Reihenbreite; je_reihe (/vials debug) ist nur die Anzeige, wie viele
+    -- Symbole in eine Reihe passen. Die Hoechstzahl bleibt fest (keine Begrenzung auf eine Reihe)
+    local n = math.max(1, math.min(Deco.AURA.perRowMax, math.floor((limit + gap) / (size + gap))))
+    call(c, "SetFlowLayoutMaximumLineSize", limit)
+    sk.auraPerRow, sk.auraLimit, sk.auraTot = n, limit, tot
+end
+
+--- ToT erscheint/verschwindet (OnShow/OnHide wie bei Blizzards ConfigureAuraContainer) oder das Ziel des Ziels wechselt
+function Deco.SyncAuraLine(sk)
+    if not (sk and sk.applied and sk.auras) then return end
+    local old = sk.auraLimit
+    safe(applyAuraLine, sk)
+    if sk.auraLimit ~= old then call(sk.auras, "UpdateAllAuras") end
+end
+
+--- HookScript auf OnShow/OnHide des ToT (nur Lesen, kein Eingriff in den geschuetzten Rahmen; wir fassen nur unseren Container an)
+local function hookTot(sk)
+    local tot = totOf(sk)
+    if not tot or S.totHooked[tot] then return end
+    local id = sk.id
+    local function sync() Deco.SyncAuraLine(Skin.Get(id)) end
+    local ok1 = call(tot, "HookScript", "OnShow", sync)
+    local ok2 = call(tot, "HookScript", "OnHide", sync)
+    if ok1 or ok2 then S.totHooked[tot] = true end
+end
+
+--- Hoechstzahl je Gruppe wie Blizzards Rahmen: der kleine Fokus zeigt nur 8 Schwaechungen und keine Staerkungen
+--- (FocusFrameMixin:SetSmallSize setzt maxDebuffs = 8, maxBuffs = 0; gross nil = Standard). Nur Lesen der Felder.
+local function syncAuraCaps(sk)
+    local d = Compat.Num(field(sk.root, "maxDebuffs")) or auraMax("debuffs")
+    local b = Compat.Num(field(sk.root, "maxBuffs")) or auraMax("buffs")
+    local key = d .. "/" .. b
+    if sk.auraCaps == key then return end
+    local ok1 = call(sk.auras, "SetAuraGroupMaxFrameCount", "debuffs", d)
+    local ok2 = call(sk.auras, "SetAuraGroupMaxFrameCount", "buffs", b)
+    if ok1 and ok2 then
+        sk.auraCaps = key
+        call(sk.auras, "UpdateAllAuras")
+    end
+end
+Deco.SyncAuraCaps = syncAuraCaps
+
 local function layoutAuras(sk)
     local c, A = sk.auras, Deco.AURA
-    local size, gap = auraMetrics()
+    local size = auraMetrics()
     if sk.auraSize ~= size then resizeAuras(sk, size) end
     local lb = sk.mb and sk.power or sk.health
     local pad = lb.pad or {}
     c:ClearAllPoints()
     c:SetPoint("TOPLEFT", lb.root, "TOPLEFT", 0, -((lb.h or 10) + (pad.bottom or 0) + A.top))
-    local w = lb.w or Skin.SPEC.target.health[1]
-    -- Umbruch macht Blizzards Flow-Layout an der Reihenbreite; je_reihe (/vials debug) ist nur die Anzeige, wie viele
-    -- Symbole in eine Reihe passen. Die Hoechstzahl bleibt fest (keine Begrenzung auf eine Reihe)
-    local n = math.max(1, math.min(A.perRowMax, math.floor((w + gap) / (size + gap))))
-    call(c, "SetFlowLayoutMaximumLineSize", w)
-    sk.auraPerRow = n
+    applyAuraLine(sk)
+    if not sk.preview then syncAuraCaps(sk) end
+    hookTot(sk)
 end
 
 --- PvP-Abzeichen aussen auf dem Ringband (wie die Quest-Fassung), Ziel gespiegelt
@@ -643,7 +766,7 @@ end
 function Deco.Layout(sk)
     layoutPvp(sk)
     if Skin.Combat then safe(Skin.Combat.Layout, sk) end
-    if sk.id == "target" and sk.zBack then layoutTarget(sk) end
+    if sk.zBack then layoutTarget(sk) end
     if sk.auras then safe(layoutAuras, sk) end
     sk.endsTries = 0
     layoutEnds(sk)
@@ -691,7 +814,7 @@ local function restoreLevel(sk)
         sk.levelText:SetText(tostring(sk.previewLevel or 30))
         return
     end
-    local ok, lvl = pcall(UnitLevel, "target")
+    local ok, lvl = pcall(UnitLevel, unitOf(sk))
     if not ok then return end
     if Compat.IsSecret(lvl) then
         pcall(sk.levelText.SetText, sk.levelText, lvl)
@@ -710,8 +833,9 @@ function Deco.UpdateLevel(sk)
     elseif S.test then
         skull, color = S.test == "boss", Deco.GEM_TEST
     else
-        local _, sk2 = Deco.Classify("target")
-        skull, color = sk2, Deco.GemColor("target")
+        local u = unitOf(sk)
+        local _, sk2 = Deco.Classify(u)
+        skull, color = sk2, Deco.GemColor(u)
     end
     if skull then
         sk.levelText:SetText("")
@@ -740,8 +864,8 @@ local function refreshMarker(sk)
     local idx
     if S.test then
         idx = 1
-    elseif unitExists("target") then
-        local ok, v = pcall(_G.GetRaidTargetIndex, "target")
+    elseif unitExists(unitOf(sk)) then
+        local ok, v = pcall(_G.GetRaidTargetIndex, unitOf(sk))
         if ok then idx = v end
     end
     local show
@@ -805,8 +929,8 @@ local function refreshQuest(sk)
     local want, kind, status = false, nil, "-"
     if S.test then
         want, kind, status = true, "slay", "test"
-    elseif unitExists("target") and Style and Style.QuestSymbol then
-        local ok, w, k, st = pcall(Style.QuestSymbol, "target")
+    elseif unitExists(unitOf(sk)) and Style and Style.QuestSymbol then
+        local ok, w, k, st = pcall(Style.QuestSymbol, unitOf(sk))
         if ok then want, kind, status = w == true, k, st end
     end
     sk.questWant, sk.questKind, sk.questStatus = want, kind, status
@@ -819,7 +943,8 @@ local function refreshQuest(sk)
     end
     sk.qIcon:SetShown(want)
     sk.qSock:SetShown(want)
-    if not sk.testFrame then syncQuestieTarget(want and kind ~= nil and status == "ok") end
+    -- Questies Symbol haengt nur am Zielrahmen (nicht am Fokus)
+    if not sk.testFrame and sk.id == "target" then syncQuestieTarget(want and kind ~= nil and status == "ok") end
 end
 
 --- Klassifikations-Zier
@@ -832,8 +957,8 @@ local function refreshKind(sk)
     elseif S.test then
         kind = S.test ~= "normal" and S.test or nil
         raw = "test"
-    elseif unitExists("target") then
-        kind, _, raw = Deco.Classify("target")
+    elseif unitExists(unitOf(sk)) then
+        kind, _, raw = Deco.Classify(unitOf(sk))
     end
     sk.zKind, sk.zRaw = kind, raw
     placeKind(sk)
@@ -843,7 +968,7 @@ end
 local function refreshAuras(sk)
     local c = sk.auras
     if not c then return end
-    local hostile = readFlag(_G.UnitCanAttack, "player", "target") == true
+    local hostile = readFlag(_G.UnitCanAttack, "player", unitOf(sk)) == true
     if hostile ~= sk.auraHostile then
         sk.auraHostile = hostile
         call(c, "SetAuraGroupLayout", "debuffs", auraLayout(hostile and 1 or 2, not hostile))
@@ -951,7 +1076,7 @@ local function refreshPvp(sk)
     local state
     if sk.preview then
         state = sk.id == "player" and Deco.PvpState("player") or false
-    elseif not unitExists(unit) then
+    elseif not unitExists(unit) or field(sk.root, "smallSize") == true then -- kleiner Fokus: Blizzard zeigt kein PvP
         state = false
     else
         state = Deco.PvpState(unit)
@@ -981,7 +1106,7 @@ Deco.RefreshPvp = function(sk) if sk and sk.applied then safe(refreshPvp, sk) en
 function Deco.Refresh(sk)
     safe(refreshPvp, sk)
     if Skin.Combat then safe(Skin.Combat.Refresh, sk) end
-    if sk.id ~= "target" or not sk.zBack then return end
+    if not sk.zBack then return end
     refreshTarget(sk)
     if sk.preview then
         sk.endsTries = 0
@@ -1027,10 +1152,18 @@ function Deco.Remove(sk)
 end
 
 -- Ereignisse --------------------------------------------------------------------------------------------------------------
-local function targetSk()
-    local sk = Skin.Get("target")
+Deco.TARGET_IDS = { "target", "focus" } -- Rahmen der Ziel-Art (Zier, Quest-Symbol, Raidmarker, Auren)
+local function targetSk(id)
+    local sk = Skin.Get(id or "target")
     if sk and sk.applied and sk.zBack then return sk end
     return nil
+end
+
+local function eachTarget(fn, unit)
+    for _, id in ipairs(Deco.TARGET_IDS) do
+        local sk = targetSk(id)
+        if sk and (unit == nil or unitOf(sk) == unit) then safe(fn, sk) end
+    end
 end
 
 --- Questie hat sein Zielrahmen-Symbol gerade (neu) gezeichnet: Lucids Abgleich laeuft im selben Bild
@@ -1041,12 +1174,11 @@ end
 
 local function questRefresh()
     S.questPending = false
-    local sk = targetSk()
-    if sk then safe(refreshQuest, sk) end
+    eachTarget(refreshQuest)
 end
 
 function Deco.OnQuest()
-    if S.questPending or not targetSk() then return end
+    if S.questPending or not (targetSk("target") or targetSk("focus")) then return end
     S.questPending = true
     if C_Timer and C_Timer.After then
         C_Timer.After(Deco.QUEST_DELAY, questRefresh)
@@ -1067,17 +1199,13 @@ local function onPvpEvent(_, unit)
 end
 Compat.TryOn("PLAYER_FLAGS_CHANGED", onPvpEvent)
 Compat.TryOn("UNIT_FACTION", onPvpEvent)
-Compat.TryOn("RAID_TARGET_UPDATE", function()
-    local sk = targetSk()
-    if sk then safe(refreshMarker, sk) end
-end)
+Compat.TryOn("RAID_TARGET_UPDATE", function() eachTarget(refreshMarker) end)
 Compat.TryOn("UNIT_CLASSIFICATION_CHANGED", function(_, unit)
-    if type(unit) ~= "string" or Compat.IsSecret(unit) or unit ~= "target" then return end
-    local sk = targetSk()
-    if sk then
-        safe(refreshKind, sk)
-        safe(Deco.UpdateLevel, sk)
-    end
+    if type(unit) ~= "string" or Compat.IsSecret(unit) then return end
+    eachTarget(function(sk)
+        refreshKind(sk)
+        Deco.UpdateLevel(sk)
+    end, unit)
 end)
 
 -- Testmodus /vials test ziel <art> --------------------------------------------------------------------------------
@@ -1159,16 +1287,24 @@ function Deco.Debug()
     local sk = Skin.Get("target")
     if sk and sk.zBack then
         local blizz = sk.found and sk.found.Auras
-        ns.Print("frames.ziel klasse=%s zier=%s totenkopf=%s stein=%s quest=%s art=%s status=%s marker=%s auren=%s je_reihe=%s "
+        ns.Print("frames.ziel klasse=%s zier=%s totenkopf=%s stein=%s quest=%s art=%s status=%s marker=%s auren=%s je_reihe=%s reihenbreite=%s "
             .. "blizzAuren=%s schild=%s questieVerborgen=%d questieHook=%s test=%s", tostring(sk.zRaw or "-"),
             tostring(sk.zKind or "-"),
             yn(sk.skull and sk.skull:IsShown()), tostring(sk.gemColor or "-"), yn(sk.questWant), tostring(sk.questKind or "!"),
             tostring(sk.questStatus or "-"), tostring(sk.markerState or "-"), tostring(sk.auraState or "-"),
-            tostring(sk.auraPerRow or "-"), blizz and (sk.auras and "verborgen" or "sichtbar") or "fehlt",
+            tostring(sk.auraPerRow or "-"),
+            sk.auraLimit and string.format("%d%s", math.floor(sk.auraLimit + 0.5), sk.auraTot and "/tot" or "") or "-", blizz and (sk.auras and "verborgen" or "sichtbar") or "fehlt",
             tostring(sk.auraShieldState or "-"), S.questieHiddenN,
             S.questieNpHooked == nil and "-" or (S.questieNpHooked and "ja" or "nein"), tostring(S.test or "-"))
     else
         ns.Print("frames.ziel aufgebaut=%s test=%s", L.NP_NO, tostring(S.test or "-"))
+    end
+    local fk = Skin.Get("focus")
+    if fk and fk.zBack then
+        ns.Print("frames.fokus zier=%s auren=%s reihenbreite=%s hoechstzahl=%s klein=%s", tostring(fk.zKind or "-"),
+            tostring(fk.auraState or "-"),
+            fk.auraLimit and string.format("%d%s", math.floor(fk.auraLimit + 0.5), fk.auraTot and "/tot" or "") or "-",
+            tostring(fk.auraCaps or "-"), yn(field(fk.root, "smallSize") == true))
     end
     local parts, sockets = {}, {}
     for _, id in ipairs(Skin.FRAMES) do

@@ -116,7 +116,7 @@ local CAST_END = { UNIT_SPELLCAST_STOP = true, UNIT_SPELLCAST_CHANNEL_STOP = tru
 local MODEL_KEYS = { model = true, modelplain = true }
 
 local call, readFlag = U.call, U.readFlag
-local ROOTS = { player = "PlayerFrame", target = "TargetFrame" } -- Rahmen-Wurzeln, die Lucid ausblendet
+local ROOTS = { player = "PlayerFrame", target = "TargetFrame", focus = "FocusFrame" } -- Rahmen-Wurzeln, die Lucid ausblendet
 -- Wurzel -> "secret" | "number" (Art des letzten SetAlpha); letztes Secret-Argument + Boolean-Flag, ob eines vorliegt (nie ein
 -- Vergleich oder Wahrheitstest auf dem Secret selbst, auch nicht gegen nil)
 local rootKind, hookSecret, hookHasSecret = {}, {}, {}

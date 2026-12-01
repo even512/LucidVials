@@ -19,6 +19,10 @@
 --     Lebensroehre (mana.tga), hochkant als schmale Phiole daneben. Begleiter (Mini-Rahmen) nie.
 --   * Name und Status (tot/offline/Geist) IN der Roehre als eigene Texte (Name per SetText durchgereicht, secret erlaubt);
 --     Blizzards name/statusText per SetAlpha(0). Ist der Zustand nicht lesbar, bleibt Blizzards statusText sichtbar.
+--   * Lebenstext (1.2.3 H5): Blizzards statusText ist verdeckt, darum zeichnet die Kachel den Gesundheitstext selbst: rechts in der
+--     liegenden Roehre (hochkant: keiner), nur bei Zustand "lebt". Modus aus <gruppe>.healthText: "Blizzard-Einstellung" (Standard)
+--     folgt der CVar raidFramesHealthText (none/health/losthealth/perc, live ueber CVAR_UPDATE), sonst aus/Prozent/Wert/fehlend.
+--     Werte secret-sicher ueber Text.SetGroupHealth (nur durchgereicht, nie verglichen); Test/Vorschau mit lesbaren Beispielzahlen.
 --   * Rollen-Plakette (role-tank/-heal/-dps) oben links (liegend) bzw. oben rechts (hochkant) aus UnitGroupRolesAssigned;
 --     unlesbar oder abgeschaltet (raid.role) => Blizzards roleIcon bleibt.
 --   * Ziel/Bedrohung: Blizzards selectionHighlight/aggroHighlight per SetAlpha(0); ihr IsShown (secret-sicher gelesen) toent
@@ -99,7 +103,9 @@ Raid.TILE = { manaRel = 0.24, manaMin = 6, gap = 1, manaInset = 0.14, role = 0.7
     vmana = 0.5, font = 0.36, fontMin = 7, fontMax = 16, pad = 3, glow = 1.75 }
 -- Farben: Bronze normal / Bedrohung, Gluehring Ziel / Bedrohung, Zustaende der Fluessigkeit, Name/Status
 Raid.COLORS = { frame = { 1, 1, 1 }, aggro = { 1, 0.38, 0.30 }, target = { 1, 0.86, 0.45, 0.95 }, threat = { 1, 0.25, 0.18, 0.9 },
-    name = { 1, 0.96, 0.88 }, status = { 0.78, 0.76, 0.72 } }
+    name = { 1, 0.96, 0.88 }, status = { 0.78, 0.76, 0.72 }, health = { 0.96, 0.91, 0.78 } }
+-- Lebenstext: reservierte Breite = Schriftgroesse x Zeichen x Zeichenbreite (Prozent bis "100%", Wert/fehlend bis "123,4 Mio")
+Raid.HEALTH_TEXT = { chars = 6, charW = 0.6, testHp = 450 }
 Raid.STATE_TINT = { dead = { tex = "mono", color = { 0.16, 0.16, 0.18 } }, offline = { tex = "mono", color = { 0.50, 0.50, 0.50 } },
     ghost = { tex = "mono", color = { 0.62, 0.74, 0.86 } } }
 Raid.STATE_TEXT = { dead = "RAID_STATE_DEAD", offline = "RAID_STATE_OFFLINE", ghost = "RAID_STATE_GHOST" }
@@ -458,6 +464,10 @@ local function newEntry(parent)
     if e.status.SetJustifyH then e.status:SetJustifyH("CENTER") end
     if e.status.SetWordWrap then e.status:SetWordWrap(false) end
     e.status:Hide()
+    e.hp = e.over:CreateFontString(nil, "OVERLAY")
+    if e.hp.SetJustifyH then e.hp:SetJustifyH("RIGHT") end
+    if e.hp.SetWordWrap then e.hp:SetWordWrap(false) end
+    e.hp:Hide()
     return e
 end
 Raid.NewEntry = newEntry
@@ -641,6 +651,12 @@ local function roleSize(px, cfg)
     return math.max(8, round(px * f))
 end
 
+--- reservierte Breite des Lebenstextes bei Schriftgroesse size
+function Raid.HealthWidth(size)
+    local H = Raid.HEALTH_TEXT
+    return math.ceil(size * H.chars * H.charW)
+end
+
 --- Kachel liegend: Lebensroehre ueber die volle Breite, darunter die Mana-Roehre; Plakette oben links, Name links im Glas
 local function layoutHorizontal(sk, base, w, h, cfg)
     local e, T, M = sk.entry, Raid.TILE, Raid.MEDIA_GEO
@@ -672,9 +688,15 @@ local function layoutHorizontal(sk, base, w, h, cfg)
     e.role:SetPoint("TOPLEFT", e.holder, "TOPLEFT", 0, 0)
     e.role:SetSize(rp, rp)
     local nameL = o.l + T.pad + ((sk.roleOn and rp * 0.6) or 0)
+    local hpW = sk.hpMode and Raid.HealthWidth(fontSize(cfg, tubeH)) or 0 -- Platz rechts fuer den Lebenstext
     e.name:ClearAllPoints()
     e.name:SetPoint("LEFT", e.open, "LEFT", nameL - o.l, 0)
-    e.name:SetPoint("RIGHT", e.open, "RIGHT", -T.pad, 0)
+    e.name:SetPoint("RIGHT", e.open, "RIGHT", -T.pad - (hpW > 0 and hpW + T.pad or 0), 0)
+    e.hp:ClearAllPoints()
+    if hpW > 0 then
+        e.hp:SetPoint("RIGHT", e.open, "RIGHT", -T.pad, 0)
+        e.hp:SetWidth(hpW)
+    end
     e.status:ClearAllPoints()
     e.status:SetPoint("LEFT", e.open, "LEFT", nameL - o.l, 0)
     e.status:SetPoint("RIGHT", e.open, "RIGHT", -T.pad, 0)
@@ -745,6 +767,7 @@ local function layout(sk)
         end
         if e.name.SetJustifyH then e.name:SetJustifyH(Raid.NAME_ALIGN[cfg.nameAlign] or "LEFT") end
         Skin.SetFont(e.status, size)
+        Skin.SetFont(e.hp, size)
     end
     local G2 = Raid.TILE.glow * (sk.roleSize or 16)
     e.glow:ClearAllPoints()
@@ -893,12 +916,51 @@ local function nameColor(sk)
     return C.name[1], C.name[2], C.name[3]
 end
 
+local function testValue(sk, offset)
+    if sk.testState == "dead" or sk.testState == "ghost" then return 0 end
+    if not sk.preview then return Skin.GroupTestValue((sk.set and sk.set.index or 0) + (sk.testOffset or 0) + offset) end -- 4er-Schleife
+    local seq = Skin.TEST_SEQ
+    return seq[(((sk.set and sk.set.index or 0) + (sk.testOffset or 0) + offset) % #seq) + 1]
+end
+
+--- Lebenstext der Kachel (1.2.3 H5): Modus aus <gruppe>.healthText (Blizzard-Einstellung = CVar raidFramesHealthText); nur im Zustand
+--- "lebt" (tot/offline/Geist zeigen ihr Statuswort, unlesbarer Zustand => Blizzards statusText bleibt), nur liegend
+local function syncHealthText(sk)
+    local e = sk.entry
+    if not (e and sk.applied) then return end
+    local mode = sk.hpMode
+    local T = Skin.Text
+    if not (mode and T and T.SetGroupHealth) or sk.state ~= nil or sk.stateUnknown then
+        e.hp:Hide()
+        return
+    end
+    local c = Raid.COLORS.health
+    e.hp:SetTextColor(c[1], c[2], c[3])
+    if sk.test then
+        local H = Raid.HEALTH_TEXT
+        T.SetGroupHealth(e.hp, mode, nil, { health = { testValue(sk, 0) * H.testHp, Skin.TEST_MAX * H.testHp } })
+    else
+        T.SetGroupHealth(e.hp, mode, sk.display or sk.unit)
+    end
+    e.hp:Show()
+end
+
+--- Modus des Lebenstextes dieser Kachel: "percent" | "value" | "missing" oder nil (aus, hochkant, unbekannte Gruppe)
+local function healthModeOf(sk)
+    local T = Skin.Text
+    if sk.vertical or not (T and T.GroupHealthMode) then return nil end
+    local mode = T.GroupHealthMode(sk.group)
+    if mode == "percent" or mode == "value" or mode == "missing" then return mode end
+    return nil
+end
+
 --- Zustand tot/offline/Geist: Text statt Name, Fluessigkeit getoent; unlesbar => Blizzards statusText bleibt sichtbar
 local function syncState(sk)
     local e = sk.entry
     if not (e and sk.applied) then return end
     local st = readState(sk)
     local blizz = field(sk.root, "statusText")
+    sk.stateUnknown = st == "?"
     if st == "?" then
         Skin.ShowRegion(sk, blizz)
         st = nil
@@ -920,6 +982,7 @@ local function syncState(sk)
     e.name:SetTextColor(nameColor(sk))
     e.status:SetTextColor(C.status[1], C.status[2], C.status[3])
     if changed then recolor(sk) end
+    syncHealthText(sk)
 end
 
 --- Rollen-Plakette; unlesbar oder abgeschaltet => Blizzards roleIcon bleibt
@@ -1037,13 +1100,6 @@ local function syncRange(sk)
         return
     end
     h:SetAlpha(1)
-end
-
-local function testValue(sk, offset)
-    if sk.testState == "dead" or sk.testState == "ghost" then return 0 end
-    if not sk.preview then return Skin.GroupTestValue((sk.set and sk.set.index or 0) + (sk.testOffset or 0) + offset) end -- 4er-Schleife
-    local seq = Skin.TEST_SEQ
-    return seq[(((sk.set and sk.set.index or 0) + (sk.testOffset or 0) + offset) % #seq) + 1]
 end
 
 --- aktive Roehren (Leben, Mana oder nil) und ihr Baustein (Liquid liegend, Vial hochkant)
@@ -1183,6 +1239,7 @@ local function apply(sk)
     -- Form "hochkant" wird vorerst nicht angeboten (kommt mit 1.3.0 ueberarbeitet): ein gespeicherter Wert faellt auf "liegend" zurueck
     sk.vertical = Raid.VERTICAL_ENABLED == true and cfg.shape == "vertical"
     sk.powerOn = wantPower(sk)
+    sk.hpMode = healthModeOf(sk)
     sk.roleOn = cfg.role ~= false and readRole(sk) ~= nil and Raid.ROLE_TEX[readRole(sk)] ~= nil
     if sk.applied and wasVertical ~= sk.vertical then hideTubes(e) end -- Form gewechselt: alte Roehren weg
     Liquid.SetStyle(e.health, lq.style)
@@ -1300,13 +1357,14 @@ function ON.health(sk)
     if not sk.applied then return end
     readUnit(sk)
     feed(sk, "health")
-    syncState(sk) -- tot/Geist folgt dem Leben
+    syncState(sk) -- tot/Geist folgt dem Leben (und zeichnet den Lebenstext neu)
 end
 
 function ON.maxhealth(sk)
     if not sk.applied then return end
     readUnit(sk)
     feed(sk, "maxhealth")
+    syncHealthText(sk)
 end
 
 function ON.power(sk) if sk.applied then feed(sk, "power") end end
@@ -1538,6 +1596,7 @@ local function newSet(parent, geo, anchor, preview)
             if sk.applied then
                 safe(feed, sk, "health")
                 safe(feed, sk, "power")
+                safe(syncHealthText, sk)
             end
         end
     end
@@ -1682,6 +1741,18 @@ function Raid.Refresh(engaged)
     for _, sk in ipairs(list) do safe(apply, sk) end
     countPending()
     refreshTest()
+    if G.preview then G.preview:Refresh() end
+end
+
+--- Blizzards CVar raidFramesHealthText hat sich geaendert (CVAR_UPDATE): Lebenstext aller Kacheln neu bestimmen und legen
+function Raid.RefreshHealthText()
+    for _, sk in ipairs(list) do
+        if sk.applied and healthModeOf(sk) ~= sk.hpMode then queue(sk) end -- Name braucht anderen Platz => neu anwenden
+    end
+    for _, sk in ipairs(list) do
+        if sk.applied then safe(syncHealthText, sk) end
+    end
+    if G.test then G.test:Reapply() end
     if G.preview then G.preview:Refresh() end
 end
 

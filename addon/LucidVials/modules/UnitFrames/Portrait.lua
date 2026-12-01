@@ -66,21 +66,25 @@ Portrait.TEX = { vignette = MEDIA .. "uf-portrait-vignette", cracks = MEDIA .. "
     gloss = MEDIA .. "uf-portrait-gloss", mask = "Interface\\CharacterFrame\\TempPortraitAlphaMask" }
 Portrait.WATERLINE = MEDIA .. "uf-portrait-waterline" -- 8 x 64, Lichtlinie bei Zeile 13, darunter ausklingender Glow
 Portrait.BUBBLES = { path = MEDIA .. "uf-fx2-bubbles", n = 8, cells = { 1, 2, 3, 4, 5 } } -- wie LiquidFizz.TEX.bubble
-Portrait.UNIT = { player = "player", target = "target" }
+-- 1.2.3: Fokus wie das Ziel (alle Stile samt Modell), Begleiter ohne Modell-Stile (wie die Gruppe: model => Gemaelde,
+-- modelplain => statisch); seine Einheit kommt aus sk.unit (PetFrame.unit, im Fahrzeug "player")
+Portrait.UNIT = { player = "player", target = "target", focus = "focus", pet = "pet" }
+Portrait.NO_MODEL = { pet = true }
 -- Rahmengruppen (1.2.0, Party.lua): eine Einstellung fuer mehrere Pool-Rahmen. Die Einheit kommt je Rahmen aus sk.unit (z. B.
 -- "party2", wechselt bei der Pool-Neuvergabe), Zustand und Ereignisse laufen je sk.slot (eindeutig je Rahmen). Modell-Stile gibt es
 -- dort nicht (Rueckfall-Waechter und Kosten sind auf Spieler/Ziel ausgelegt): model => Gemaelde, modelplain => statisch.
 Portrait.GROUP = { party = true }
 Portrait.GROUP_MODEL = { model = "painting", modelplain = "static" }
 Portrait.STYLE_ORDER = { "static", "painting", "submerged", "model" }
-Portrait.DEFAULT = { style = "static", intensity = 0.6, mirrorPlayer = false, mirrorTarget = false }
-Portrait.MIRROR_FIELD = { player = "mirrorPlayer", target = "mirrorTarget" }
+Portrait.DEFAULT = { style = "static", intensity = 0.6, mirrorPlayer = false, mirrorTarget = false, mirrorFocus = false,
+    mirrorPet = false }
+Portrait.MIRROR_FIELD = { player = "mirrorPlayer", target = "mirrorTarget", focus = "mirrorFocus", pet = "mirrorPet" }
 -- Blickrichtung automatisch (1.2.0): mirrorPlayer/mirrorTarget = false (Standard) | true (gespiegelt) | "right" | "left" (immer in diese
 -- Richtung schauen; gespiegelt wird nur, wenn die Einheit von Haus aus in die andere schaut). Von Haus aus nach rechts: Spieler
 -- (UnitIsPlayer) und Humanoide, nach links: Bestien/Kreaturen (UnitCreatureType) und die Tiergestalten des eigenen Spielers
 -- (GetShapeshiftFormID). Nur lesbare Werte; secret/unklar/keine Einheit => keine Spiegelung.
 Portrait.AUTO_FACING = { right = true, left = true }
-Portrait.UNIT_TOKEN = { player = "player", target = "target" }
+Portrait.UNIT_TOKEN = { player = "player", target = "target", focus = "focus", pet = "pet" }
 Portrait.HUMANOID_TYPE = 7 -- UnitCreatureType-Id "Humanoid"
 -- Tiergestalten (GetShapeshiftFormID): Katze, Reise, Wasser, Baer, Terrorbaer, Geisterwolf, Flug (2x), Mondkin
 Portrait.BEAST_FORMS = { [1] = true, [3] = true, [4] = true, [5] = true, [8] = true, [16] = true, [27] = true, [29] = true, [31] = true }
@@ -132,6 +136,7 @@ end
 --- von Haus aus: "right" | "left" | nil (unklar/secret/keine Einheit) fuer die Einheit des Rahmens (player, target)
 function Portrait.NaturalFacing(id)
     local unit = Portrait.UNIT_TOKEN[id]
+    if unit and id == "pet" and Skin.UnitOf then unit = Skin.UnitOf(id) end -- Begleiter: im Fahrzeug der Spieler
     if not unit or readFlag(UnitExists, unit) ~= true then return nil end
     local isPlayer = readFlag(UnitIsPlayer, unit)
     if isPlayer == true then
@@ -1037,7 +1042,8 @@ local KNOWN = { static = true, painting = true, submerged = true, model = true, 
 
 function Portrait.Defaults()
     local D = Portrait.DEFAULT
-    return { style = D.style, intensity = D.intensity, mirrorPlayer = D.mirrorPlayer, mirrorTarget = D.mirrorTarget }
+    return { style = D.style, intensity = D.intensity, mirrorPlayer = D.mirrorPlayer, mirrorTarget = D.mirrorTarget,
+        mirrorFocus = D.mirrorFocus, mirrorPet = D.mirrorPet }
 end
 
 --- Bereich pruefen: feldweise, ein ungueltiges Feld faellt auf seinen Standard (nie der ganze Bereich)
@@ -1062,7 +1068,7 @@ function Portrait.Migrate(out, raw)
         return nil
     end
     for id, f in pairs(Portrait.MIRROR_FIELD) do
-        if not (all and type(all[f]) == "boolean") then
+        if (id == "player" or id == "target") and not (all and type(all[f]) == "boolean") then -- Altfeld gab es nur fuer diese beiden
             local per = type(raw.per) == "table" and type(raw.per[id]) == "table" and raw.per[id].portrait or nil
             local v = legacy(per)
             if v == nil then v = legacy(all) end
@@ -1072,7 +1078,7 @@ function Portrait.Migrate(out, raw)
 end
 
 Skin.RegisterArea("portrait", { defaults = Portrait.Defaults, validate = Portrait.Validate, migrate = Portrait.Migrate,
-    global = { "mirrorPlayer", "mirrorTarget" } })
+    global = { "mirrorPlayer", "mirrorTarget", "mirrorFocus", "mirrorPet" } })
 
 local function frameConfig(id)
     local ok, c = pcall(Skin.GetFrameConfig, id)
@@ -1090,11 +1096,25 @@ local function frameConfig(id)
     return out
 end
 
+--- automatische Blickrichtung (Spieler/Ziel): wechselt die Richtung mit der neuen Einheit/Gestalt, wird der Rahmen sofort neu
+--- aufgebaut (Attach mit forceRefresh: gleicher Stil, neue Spiegelung UND neues Bild; sonst bliebe das alte Bild bis zum
+--- spaeten UNIT_PORTRAIT_UPDATE stehen, 1.2.3 H1). true, wenn neu aufgebaut wurde
+local function facingFlipped(sk)
+    if not (sk and Portrait.MIRROR_FIELD[sk.id]) then return false end
+    local P = sk.pfx
+    local cfg = frameConfig(sk.id)
+    if cfg.auto and cfg.mirror ~= (P ~= nil and P.mirror == true) then
+        Portrait.Attach(sk, sk.id, true)
+        return true
+    end
+    return false
+end
+
 --- wirksamer Stil eines Rahmens: ToT immer statisch; unbekannt => statisch; "model" ohne Anmeldung/bei Ausfall => painting
 local function resolveStyle(P, id, cfg)
     if not Portrait.UNIT[id] and not Portrait.GROUP[id] then return "static" end
     local key = cfg.style
-    if Portrait.GROUP[id] and Portrait.GROUP_MODEL[key] then key = Portrait.GROUP_MODEL[key] end
+    if (Portrait.GROUP[id] or Portrait.NO_MODEL[id]) and Portrait.GROUP_MODEL[key] then key = Portrait.GROUP_MODEL[key] end
     if key == "static" then return "static" end
     local impl = STYLES[key]
     if not impl then
@@ -1167,7 +1187,8 @@ local function onEvent(id, event, unit, action, flag)
     if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
         callImpl(P, "OnHealth")
     elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
-        refreshAll(P)
+        -- Typ/Gestalt kann beim Zielwechsel noch unlesbar gewesen sein: Blickrichtung hier erneut pruefen (1.2.3 H1)
+        if not (P.cfg and P.cfg.auto and facingFlipped(P.sk)) then refreshAll(P) end
     elseif event == "UNIT_FACTION" then
         -- Skin.lua faerbt die Roehre im selben Ereignis um (Reihenfolge offen): erst im naechsten Bild die Farbe lesen
         C_Timer.After(0, function()
@@ -1215,7 +1236,8 @@ local function listen(id, on)
     on = on and true or false
     if (listening[id] or false) == on then return end
     listening[id] = on
-    local f, unit = evFrame(id), (slots[id] and slots[id].unit) or Portrait.UNIT[id]
+    local own = slots[id] or (Skin.Get(id) and Skin.Get(id).pfx) -- Begleiter: aktuelle Einheit des Zustands
+    local f, unit = evFrame(id), (own and own.unit) or Portrait.UNIT[id]
     for _, ev in ipairs(UNIT_EVENTS) do
         if on then
             if not pcall(f.RegisterUnitEvent, f, ev, unit) then pcall(f.RegisterEvent, f, ev) end
@@ -1322,7 +1344,7 @@ local function deactivate(P)
 end
 
 --- Stil des Rahmens aus dem Profil anwenden (idempotent; aus Skin.apply nach dem Layout und bei Konfig-Aenderungen)
-function Portrait.Attach(sk, id)
+function Portrait.Attach(sk, id, forceRefresh)
     id = id or sk.id
     local P = sk.pfx
     local cfg = frameConfig(id)
@@ -1358,7 +1380,9 @@ function Portrait.Attach(sk, id)
     else
         P.frame:Show()
         callImpl(P, "Configure", cfg)
-        if sk.unit then refreshAll(P) end -- Rahmengruppe: Einheit kann gewechselt haben (Bild neu)
+        -- Rahmengruppe: Einheit kann gewechselt haben (Bild neu); forceRefresh: die Blickrichtung wechselte mit dem Zielwechsel,
+        -- das Bild muss sofort zur neuen Einheit passen und nicht auf UNIT_PORTRAIT_UPDATE warten (1.2.3 H1)
+        if sk.unit or forceRefresh then refreshAll(P) end
     end
     updateGloss(P)
 end
@@ -1372,13 +1396,7 @@ end
 --- Einheit neu (Zielwechsel, aus Skin.refreshUnit): Portrait-Texturen, Farbe und Pegel neu
 function Portrait.Refresh(sk)
     local P = sk and sk.pfx
-    if sk and Portrait.MIRROR_FIELD[sk.id] then -- automatische Blickrichtung: die neue Einheit/Gestalt kann die Richtung wechseln
-        local cfg = frameConfig(sk.id)
-        if cfg.auto and cfg.mirror ~= (P ~= nil and P.mirror == true) then
-            Portrait.Attach(sk, sk.id)
-            return
-        end
-    end
+    if facingFlipped(sk) then return end -- automatische Blickrichtung: die neue Einheit/Gestalt kann die Richtung wechseln
     if not (P and P.impl and not P.impl.static) then return end
     P.fallback = nil
     local key = resolveKey(P, sk.id, P.cfg or frameConfig(sk.id))
@@ -1445,7 +1463,7 @@ local testEpoch = 0
 
 local function testStates()
     local list = {}
-    for _, id in ipairs({ "player", "target" }) do
+    for _, id in ipairs({ "player", "target", "focus", "pet" }) do
         local P = activeState(id)
         if P and not P.impl.flat then list[#list + 1] = P end -- gespiegeltes statisches Bild: nichts zu testen
     end

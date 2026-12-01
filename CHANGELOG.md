@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.3
+
+- New pet frame: your pet gets a small vial in Blizzard's size and place, with its own portrait style, facing and numbers. Turn it off on the General tab to get Blizzard's frame back.
+- New focus frame in the full target look (ring, ornaments, auras, numbers), plus a target-of-focus vial like the target of target. Both follow Blizzard's large/small focus setting and can be turned off on the General tab.
+- Party and raid frames now follow Blizzard's health text setting. A new "Health text" option on the "Party & Raid" tab can override it with percent, value, missing health or off.
+- Fixed: with "always face left/right" and a portrait style other than Default, the old portrait could stay or vanish briefly when you changed targets. It now updates right away.
+- Fixed: the facing option now also works for NPCs when the Class icon style is used.
+- Fixed: the target of target no longer covers the target's buffs and debuffs. With the target of target shown, the aura rows get shorter so nothing sits underneath it.
+- Fixed: two-column checkboxes in the settings could overlap their neighbours with long labels.
+- Updated tooltips for the five-second rule and the health colour; the health colour "Default" is now called "Default (Blizzard)", as it follows Blizzard's reaction colours.
+
 ## 1.2.2
 
 - New option "Healer trail" per frame group on the "Party & Raid" tab (off by default): health a member has just lost stays as a dark red liquid in the empty part of the tube (same texture and glass look as the fill, slightly translucent) and then drains away slowly, so you can see at a glance who is taking a lot of damage. More damage before it has drained makes the trail grow, healing shortens it from below. The hold time (1-5 seconds) can be set. Works with the Full and Light look and replaces the short glowing trail of these tubes.

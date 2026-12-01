@@ -59,6 +59,7 @@ local KINDS = {
     { value = "rareelite", text = "UI_PREVIEW_KIND_RAREELITE" },
     { value = "boss", text = "UI_PREVIEW_KIND_BOSS" },
     { value = "player", text = "UI_PREVIEW_KIND_PLAYER" }, -- Spieler als Ziel (Klassenfarbe der Lebens-Roehre)
+    { value = "pet", text = "UI_PREVIEW_KIND_PET" }, -- Beispiel-Begleiter (1.2.3)
 }
 
 -- Zustand der Vorschau (gilt fuer die Sitzung): Pegel in Prozent, Ziel-Art, von Hand gewaehlter Rahmen (nil = dem Reiter folgen)
@@ -82,7 +83,7 @@ end
 
 --- Rahmen der Buehne: von Hand gewaehlt, sonst der Rahmen-Waehler des Reiters (Ziel des Ziels und "fuer alle" -> Spieler)
 local function followedFrame(scope)
-    if scope == "target" then return "target" end
+    if scope == "target" or scope == "focus" or scope == "pet" then return scope end -- 1.2.3: Fokus und Begleiter haben eine Buehne
     return "player"
 end
 
@@ -437,7 +438,7 @@ local function shownFrame()
         local ok, r = pcall(st.ShownFrame, st)
         if ok then f = r end
     end
-    if f ~= "player" and f ~= "target" then f = (P.kind ~= "normal") and "target" or P.stageFrame end
+    if f == nil then f = (P.kind ~= "normal") and "target" or P.stageFrame end
     return f
 end
 

@@ -42,6 +42,10 @@ Group.FX_CHECKS = { { "hitFx", "UI_GROUP_HITFX", "UI_GROUP_HITFX_TIP" }, { "heal
 -- Heiler-Spur (Delta 1.2.2): Zeile mit Schalter (<gruppe>.healerTrail) und Regler Haltezeit (<gruppe>.healerTrailHold, 1..5 s) unter den Effekt-Schaltern
 Group.HEAL_HEIGHT = 48
 Group.HEAL_HOLD = { 1, 5, 1 }
+-- Lebenstext (Delta 1.2.3 H5): Zeile mit Auswahlliste (<gruppe>.healthText) am Ende jedes Blocks
+Group.TEXT_HEIGHT = 30
+Group.HEALTH_CHOICES = { { "blizzard", "UI_GROUP_HEALTHTEXT_BLIZZARD" }, { "off", "UI_GROUP_HEALTHTEXT_OFF" },
+    { "percent", "UI_GROUP_HEALTHTEXT_PERCENT" }, { "value", "UI_GROUP_HEALTHTEXT_VALUE" }, { "missing", "UI_GROUP_HEALTHTEXT_MISSING" } }
 -- Fuellhoehe der Kacheln (Anhang A Heiler-Spur-Delta): Auswahlliste <gruppe>.fillHeight in einer eigenen Zeile unter dem Kolben
 Group.FILL_CHOICE = { "fillHeight", "UI_TILE_FILL", "UI_TILE_FILL_TIP", { { "air", "UI_TILE_FILL_AIR" }, { "thin", "UI_TILE_FILL_THIN" },
     { "full", "UI_TILE_FILL_FULL" } } }
@@ -139,7 +143,7 @@ end
 local function buildFx(page, key, y)
     for i, def in ipairs(Group.FX_CHECKS) do
         local field = def[1]
-        local cb = W.CheckAt(page, L[def[2]], L[def[3]], (i - 1) * 180, y, function(v) set(page, key .. "." .. field, v) end)
+        local cb = W.CheckAt(page, L[def[2]], L[def[3]], (i - 1) * 180, y, function(v) set(page, key .. "." .. field, v) end, 180)
         cb:SetDefault(key .. "." .. field)
         page[key .. "_" .. field] = cb
     end
@@ -154,6 +158,19 @@ local function buildHealer(page, key, y)
         Group.HEAL_HOLD[3], function(v) return L.UI_GROUP_HEALER_SECS:format(v) end, function(v) set(page, key .. ".healerTrailHold", v) end)
     hs:SetDefault(key .. ".healerTrailHold")
     page[key .. "_healerTrailHold"] = hs
+end
+
+--- Zeile des Lebenstextes ab y (negativ); Feldname page.<gruppe>_healthText
+local function buildHealthText(page, key, y)
+    W.Label(page, L.UI_GROUP_HEALTHTEXT, 4, y - 8)
+    local dd = W.Dropdown(page, 200, function(v) set(page, key .. ".healthText", v) end)
+    dd:SetPoint("TOPLEFT", 104, y)
+    local options = {}
+    for _, o in ipairs(Group.HEALTH_CHOICES) do options[#options + 1] = { value = o[1], text = L[o[2]] } end
+    dd:SetOptions(options)
+    dd:SetDefault(key .. ".healthText")
+    W.Tooltip(dd, function() return L.UI_GROUP_HEALTHTEXT, L.UI_GROUP_HEALTHTEXT_TIP end)
+    page[key .. "_healthText"] = dd
 end
 
 --- Block einer Rahmengruppe ab y (negativ) bauen; liefert die Hoehe
@@ -177,7 +194,7 @@ local function buildBlock(page, b, y)
     if key == "party" then
         for i, def in ipairs(Group.PARTY_PARTS) do
             local part = def[1]
-            local cb = W.CheckAt(page, L[def[2]], L[def[3]], (i - 1) * 180, y - 84, function(v) set(page, "party." .. part, v) end)
+            local cb = W.CheckAt(page, L[def[2]], L[def[3]], (i - 1) * 180, y - 84, function(v) set(page, "party." .. part, v) end, 180)
             cb:SetDefault("party." .. part)
             page["party_" .. part] = cb
         end
@@ -196,13 +213,15 @@ local function buildBlock(page, b, y)
         page.party_animEvery = ae
         buildFx(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT)
         buildHealer(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT - Group.FX_HEIGHT)
-        return Group.HEIGHT + Group.PARTS_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT
+        buildHealthText(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT - Group.FX_HEIGHT - Group.HEAL_HEIGHT)
+        return Group.HEIGHT + Group.PARTS_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT + Group.TEXT_HEIGHT
     end
     if Group.IsTile(key) then
         buildTile(page, key, y)
         buildFx(page, key, y - Group.TILE_HEIGHT)
         buildHealer(page, key, y - Group.TILE_HEIGHT - Group.FX_HEIGHT)
-        return Group.TILE_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT
+        buildHealthText(page, key, y - Group.TILE_HEIGHT - Group.FX_HEIGHT - Group.HEAL_HEIGHT)
+        return Group.TILE_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT + Group.TEXT_HEIGHT
     end
     return Group.HEIGHT
 end
@@ -246,6 +265,7 @@ function Group.Refresh(page)
             page[key .. "_healerTrail"]:SetValue(c.healerTrail == true)
             page[key .. "_healerTrailHold"]:SetValue(c.healerTrailHold or D.HEALER_HOLD_DEFAULT or 2)
             page[key .. "_healerTrailHold"]:SetActive(c.healerTrail == true)
+            page[key .. "_healthText"]:SetValue(c.healthText or "blizzard")
         end
         if key == "party" then
             for _, def in ipairs(Group.PARTY_PARTS) do
@@ -282,7 +302,7 @@ end
 Config.RegisterPage("group", {
     label = "UI_TAB_GROUP",
     order = 60,
-    height = 24 + Group.HEIGHT + Group.PARTS_HEIGHT + 2 * Group.TILE_HEIGHT + 3 * (Group.FX_HEIGHT + Group.HEAL_HEIGHT) + 250, -- Bloecke, Hinweise, Tests
+    height = 24 + Group.HEIGHT + Group.PARTS_HEIGHT + 2 * Group.TILE_HEIGHT + 3 * (Group.FX_HEIGHT + Group.HEAL_HEIGHT + Group.TEXT_HEIGHT) + 250, -- Bloecke, Hinweise, Tests
     build = function(page)
         page.blockNote = W.Note(page, 4, -4, 740, "GameFontNormalSmall", C.warn)
         local used = Group.Build(page, -24)

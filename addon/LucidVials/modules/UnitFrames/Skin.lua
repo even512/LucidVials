@@ -28,7 +28,13 @@ local Skin = {}
 UnitFrames.Skin = Skin
 ns.UnitFrameSkin = Skin
 
-Skin.FRAMES = { "player", "target", "tot" }
+Skin.FRAMES = { "player", "target", "tot", "focus", "focustarget", "pet" }
+-- Rahmenart je Rahmen-Id (1.2.3 Teil P/F): der Fokus ist ein TargetFrame-Klon (gleiche parentKeys) und bekommt die ganze
+-- Ziel-Optik, das Fokus-Ziel und der Begleiter die kleine ToT-Optik. Verhalten haengt an der Art, Einstellungen an der Id.
+Skin.KIND = { player = "player", target = "target", tot = "tot", focus = "target", focustarget = "tot", pet = "tot" }
+function Skin.KindOf(id) return Skin.KIND[id] or id end
+-- Ziel-des-Ziels-Rahmen, die (wie bei Blizzard) abgefragt werden: keine Einheiten-Ereignisse fuer targettarget/focustarget
+Skin.POLLED = { tot = true, focustarget = true }
 Skin.TOT_POLL = 0.25             -- s, Abfrage des Ziels des Ziels
 Skin.TEST_STEP = 1.6             -- s je Testwert
 Skin.TEST_MAX = 100
@@ -41,6 +47,7 @@ function Skin.GroupTestValue(index)
     local seq = Skin.GROUP_TEST_SEQ
     return seq[(index % #seq) + 1]
 end
+Skin.TEST_OFFSET = { target = 3, tot = 5, focus = 6, focustarget = 8, pet = 4 } -- Testmodus: Versatz der Lebenswerte je Rahmen
 Skin.TEST_SLOSH = { "run", "turn", "jump" } -- Testmodus: simulierte Bewegung je Testschritt (reihum), damit es im Stand schwappt
 -- Testmodus: Schwaechungs-Schlieren je Testschritt (reihum), Heilung/Treffer folgen den Testwerten
 Skin.TEST_DEBUFFS = { {}, { "Poison" }, { "Poison", "Curse" }, { "Magic", "Disease", "Curse", "Poison" }, { "Magic" } }
@@ -92,6 +99,29 @@ local SPEC = {
         name = { "Name" }, level = {}, portrait = { "Portrait" },
         mirrored = false, plate = "round", nameSize = 10, portraitSize = 37, health = { 70, 10 }, power = { 70, 6 } },
 }
+-- Fokus = Ziel-Aufbau (TargetFrameTemplate), Fokus-Ziel = ToT-Aufbau (TargetofTargetFrameTemplate), nur andere Einheit
+local function specCopy(src, unit)
+    local t = {}
+    for k, v in pairs(src) do t[k] = v end
+    t.unit = unit
+    return t
+end
+SPEC.focus = specCopy(SPEC.target, "focus")
+SPEC.focustarget = specCopy(SPEC.tot, "focustarget")
+-- Begleiter (PetFrame.xml, 120 x 49 wie das ToT): fast alles mit globalen Namen statt parentKeys (recherche-123 Teil 2);
+-- globals ergaenzt die Suche um diese Namen. Die Einheit kommt aus PetFrame.unit (Fahrzeug: "player"), unit ist der Rueckfall.
+-- PetFrameHappiness (Forever, Jaeger-Laune) bleibt sichtbar, PetHitIndicator (Kampftext) ebenso. Ressource 74 x 7.
+-- Ohne plate: der Begleiter hat (wie bei Blizzard) keine Stufen-Fassung; die runde Fassung des ToT bliebe sonst eine leere,
+-- dunkle Scheibe unten links am Ring (Beispielbuehne zeigt keine Stufe).
+SPEC.pet = { unit = "pet", dynamicUnit = true, hide = { "FrameTexture" }, hideOpt = { "Flash", "AttackModeTexture" },
+    globals = { FrameTexture = "PetFrameTexture", Flash = "PetFrameFlash", AttackModeTexture = "PetAttackModeTexture",
+        Name = "PetName", Portrait = "PetPortrait", HealthBar = "PetFrameHealthBar", ManaBar = "PetFrameManaBar",
+        HealthBarText = "PetFrameHealthBarText", MyHealPredictionBar = "PetFrameMyHealPredictionBar",
+        OtherHealPredictionBar = "PetFrameOtherHealPredictionBar", HealAbsorbBar = "PetFrameHealAbsorbBar",
+        TotalAbsorbBar = "PetFrameTotalAbsorbBar", OverAbsorbGlow = "PetFrameOverAbsorbGlow",
+        OverHealAbsorbGlow = "PetFrameOverHealAbsorbGlow" },
+    name = { "Name" }, level = {}, portrait = { "Portrait" },
+    mirrored = false, nameSize = 10, portraitSize = 37, health = { 70, 10 }, power = { 74, 7 } }
 Skin.SPEC = SPEC
 
 -- Fremde Einheitenrahmen-Addons: ist eines geladen, bleibt der Skin aus (ElvUI nur mit aktivem Einheitenrahmen-Modul).
@@ -130,7 +160,7 @@ local function storedConfig()
     return p and p.unitframes
 end
 
---- wirksame Einstellungen: ohne frameId "fuer alle" (wie bisher), mit frameId ("player"|"target"|"tot") die aufgeloesten
+--- wirksame Einstellungen: ohne frameId "fuer alle" (wie bisher), mit frameId (Skin.FRAMES) die aufgeloesten
 --- Werte des Rahmens; "xp" (XP-Roehre) erbt "fuer alle"
 function Skin.GetConfig(frameId)
     local stored = storedConfig()
@@ -285,10 +315,43 @@ local function totRoot()
     return nil
 end
 
+Skin.TotRoot = totRoot
+
+--- Fokus-Ziel (FocusFrame.totFrame, global FocusFrameToT); fehlt der Fokus-Rahmen im Client => nil (sauber uebersprungen)
+local function focusTotRoot()
+    if isObject(_G.FocusFrameToT) then return _G.FocusFrameToT end
+    local t = field(_G.FocusFrame, "totFrame")
+    if isObject(t) then return t end
+    return nil
+end
+Skin.FocusTotRoot = focusTotRoot
+
 local function rootOf(id)
     if id == "player" then return isObject(_G.PlayerFrame) and _G.PlayerFrame or nil end
     if id == "target" then return isObject(_G.TargetFrame) and _G.TargetFrame or nil end
+    if id == "focus" then return isObject(_G.FocusFrame) and _G.FocusFrame or nil end
+    if id == "focustarget" then return focusTotRoot() end
+    if id == "pet" then return isObject(_G.PetFrame) and _G.PetFrame or nil end
     return totRoot()
+end
+Skin.RootOf = rootOf
+
+--- Einheit eines Rahmens: fest aus SPEC, beim Begleiter aus PetFrame.unit (Blizzard setzt sie per UnitFrame_SetUnit; im
+--- Fahrzeug "player"). Nur ein lesbarer, nicht leerer Text zaehlt, sonst der Rueckfall aus SPEC.
+function Skin.UnitOf(id)
+    local S = SPEC[id]
+    if not S then return id end
+    if S.dynamicUnit then
+        local u = field(rootOf(id), "unit")
+        if type(u) == "string" and u ~= "" then return u end
+    end
+    return S.unit
+end
+
+local function unitOf(sk)
+    if type(sk.unit) == "string" then return sk.unit end
+    local S = SPEC[sk.id]
+    return S and S.unit or sk.id
 end
 
 local function first(found, keys)
@@ -308,6 +371,7 @@ local hooksInstalled = false
 local errors, errorCount = {}, 0
 local reapplyQueued = false
 local setListening -- Ereignis-Anmeldung (unten definiert)
+local hideSamples -- Beispielbuehnen abbauen (unten definiert)
 
 local function recordError(err)
     errorCount = errorCount + 1
@@ -325,6 +389,7 @@ end
 local function wanted(id)
     if not engaged() or not cfg.frames[id] then return false end
     if id == "player" and inVehicle() then return false end
+    if id == "focustarget" and not cfg.frames.focus then return false end -- Fokus-Ziel haengt am Fokus-Rahmen
     return true
 end
 
@@ -529,10 +594,16 @@ end
 
 --- Blizzard-Teile eines Rahmens suchen (einmal je Wurzel; neu, wenn die Wurzel wechselt)
 local function discover(sk, root)
-    local exclude = (sk.id ~= "tot") and totRoot() or nil
+    local kind = Skin.KindOf(sk.id)
+    local exclude = nil -- der ToT-Rahmen ist ein Kind des Ziel- bzw. Fokus-Rahmens
+    if sk.id == "focus" then exclude = focusTotRoot() elseif kind ~= "tot" then exclude = totRoot() end
     local found = survey(root, exclude)
-    sk.found = found
     local S = SPEC[sk.id]
+    for key, gname in pairs(S.globals or {}) do -- Begleiter: globale Namen statt parentKeys
+        local o = _G[gname]
+        if found[key] == nil and isObject(o) then found[key] = o end
+    end
+    sk.found = found
     local hb = field(root, "healthbar")
     sk.hb = isObject(hb) and hb or found.HealthBar
     local mb = field(root, "manabar")
@@ -681,10 +752,10 @@ function Skin.HealthColorTint(id, unit)
 end
 
 local function healthTint(sk)
-    local special = Skin.HealthColorTint(sk.id, SPEC[sk.id].unit)
+    local special = Skin.HealthColorTint(sk.id, unitOf(sk))
     if special then return special end
     if sk.id == "player" then return Skin.TINTS.player end
-    local u = SPEC[sk.id].unit
+    local u = unitOf(sk)
     if readFlag(_G.UnitIsUnit, u, "player") == true then return Skin.TINTS.player end
     local stance = Style and Style.Stance and Style.Stance(u)
     return Skin.TINTS[stance or "friendly"] or Skin.TINTS.friendly
@@ -703,7 +774,7 @@ end
 Skin.PowerTokenTint = tintForPower -- auch fuer AltMana.lua (Mana-Roehre in Gestalt)
 
 local function powerTint(sk)
-    local ok, ptype, token = pcall(UnitPowerType, SPEC[sk.id].unit)
+    local ok, ptype, token = pcall(UnitPowerType, unitOf(sk))
     if not ok then return tintForPower(nil, nil) end
     return tintForPower(ptype, token)
 end
@@ -719,7 +790,7 @@ local function composeName(vorname, nachname)
 end
 
 local function updateText(sk)
-    local u = SPEC[sk.id].unit
+    local u = unitOf(sk)
     -- Name und Stufe koennen secret sein: unveraendert an SetText (nil leert den Text); verglichen wird nur die lesbare
     -- Zahl aus Compat.Num, nachdem Compat.IsSecret ausgeschlossen ist. Gesetzt wird nur unser eigener FontString (sk.name),
     -- Blizzards Namens-Text bleibt unberuehrt (Alpha 0).
@@ -754,9 +825,9 @@ end
 local function feed(sk, how)
     if not sk.applied then return end
     if Skin.Text then Skin.Text.Update(sk, how) end -- Dauer-Zahlen (Text.lua)
-    local u = SPEC[sk.id].unit
+    local u = unitOf(sk)
     if testActive then
-        local hv, pv = testValue(sk.id == "target" and 3 or (sk.id == "tot" and 5 or 0)), testValue(2)
+        local hv, pv = testValue(Skin.TEST_OFFSET[sk.id] or 0), testValue(2)
         if how == "snap" then
             for _, x in ipairs({ { sk.health, hv }, { sk.power, pv } }) do
                 Liquid.Snap(x[1])
@@ -811,7 +882,7 @@ Skin.PowerTint = function(sk) return powerTint(sk) end
 
 --- Schluessel der aktuellen Ressource (Token oder Typnummer als Text); nil, wenn nicht lesbar (secret) - dann kein Neufaerben
 local function powerKey(sk)
-    local ok, ptype, token = pcall(UnitPowerType, SPEC[sk.id].unit)
+    local ok, ptype, token = pcall(UnitPowerType, unitOf(sk))
     if not ok or Compat.IsSecret(ptype) or Compat.IsSecret(token) then return nil end
     if type(token) == "string" then return token end
     local n = Compat.Num(ptype)
@@ -880,6 +951,7 @@ local function apply(id)
         sk = { id = id, hidden = {}, hiddenCount = 0, missing = {} }
         skins[id] = sk
     end
+    if SPEC[id].dynamicUnit then sk.unit = Skin.UnitOf(id) end -- Begleiter: Einheit wie Blizzard (Fahrzeug: "player")
     if sk.root ~= root then
         if sk.applied then remove(sk) end
         discover(sk, root)
@@ -906,11 +978,13 @@ local function apply(id)
         local okP, errP = pcall(Skin.Portrait.Attach, sk, id) -- Portrait-Stil aus dem Profil (Portrait.lua)
         if not okP then recordError(errP) end
     end
-    -- ToT: keine Schadensspur - er wird abgefragt (TOT_POLL), eine Spur je Abfrage waere eine Timer-Flut
-    Liquid.SetOptions(sk.health, lq.smooth, lq.trail and id ~= "tot")
+    -- ToT-Art (ToT, Fokus-Ziel, Begleiter): keine Schadensspur - ToT/Fokus-Ziel werden abgefragt (TOT_POLL), eine Spur je
+    -- Abfrage waere eine Timer-Flut; der Begleiter folgt dem ToT (keine Treffer-/Heil-Effekte, Teil P)
+    local small = Skin.KindOf(id) == "tot"
+    Liquid.SetOptions(sk.health, lq.smooth, lq.trail and not small)
     Liquid.SetOptions(sk.power, lq.smooth, false)
     -- Effekte (LiquidFx): nicht beim ToT (abgefragt); Ressourcen-Strom und Schlieren nur beim Spieler
-    local fxOn = lq.fx and id ~= "tot"
+    local fxOn = lq.fx and not small
     Liquid.SetFx(sk.health, id .. "-health", fxOn, lq.debuffs and id == "player" or false)
     Liquid.SetFx(sk.power, id .. "-power", fxOn and id == "player", false)
     -- Regeneration deutlich zeigen (LiquidFizz): nur die eigene Mana-Roehre
@@ -968,6 +1042,23 @@ local function installHooks()
             hookStatus[name] = "missing"
         end
     end
+    -- Begleiter erscheint (Blizzard zeigt den PetFrame aus gesichertem Code): Einheit und Werte neu (Nachher-Haken, nur Lesen)
+    if isObject(_G.PetFrame) then
+        hookStatus.PetFrameOnShow = call(_G.PetFrame, "HookScript", "OnShow", function() Skin.PetChanged() end) and "ok" or "failed"
+    end
+    -- Fokus gross/klein (Bearbeitungsmodus UseLargerFrame -> FocusFrameMixin:SetSmallSize, Scale 0.75): Lucids Kinder skalieren
+    -- mit; neu legen fuer Reihenbreite und Hoechstzahl der Auren (FocusFrame.TOT_AURA_ROW_WIDTH, maxBuffs/maxDebuffs)
+    local ff = _G.FocusFrame
+    if isObject(ff) and type(field(ff, "SetSmallSize")) == "function" then
+        hookStatus.FocusSetSmallSize = pcall(hooksecurefunc, ff, "SetSmallSize", function()
+            C_Timer.After(0, function()
+                for _, id in ipairs({ "focus", "focustarget" }) do
+                    local ok, err = pcall(apply, id)
+                    if not ok then recordError(err) end
+                end
+            end)
+        end) and "ok" or "failed"
+    end
 end
 
 local function stopTestTicker()
@@ -984,27 +1075,40 @@ local function stopTot()
     end
 end
 
+local function anyPolled()
+    for id in pairs(Skin.POLLED) do
+        local sk = skins[id]
+        if sk and sk.applied then return true end
+    end
+    return false
+end
+
+--- Ziel des Ziels und Fokus-Ziel abfragen (beide ohne Einheiten-Ereignisse, wie Blizzards TargetOfTargetMixin)
 local function pollTot()
-    local sk = skins.tot
-    if not (sk and sk.applied) then
+    if not anyPolled() then
         stopTot()
         return
     end
-    if testActive or not unitExists("targettarget") then return end
-    feed(sk, "maxhealth") -- Maximum mit nachziehen
-    feed(sk, "maxpower")
-    -- Ressourcen-Typwechsel des Ziels des Ziels (kein UNIT_DISPLAYPOWER fuer targettarget): Toenung neu
-    local key = powerKey(sk)
-    if key and key ~= sk.powerKey then
-        sk.powerKey = key
-        Liquid.SetTint(sk.power, powerTint(sk))
+    if testActive then return end
+    for id in pairs(Skin.POLLED) do
+        local sk = skins[id]
+        if sk and sk.applied and unitExists(unitOf(sk)) then
+            feed(sk, "maxhealth") -- Maximum mit nachziehen
+            feed(sk, "maxpower")
+            -- Ressourcen-Typwechsel (kein UNIT_DISPLAYPOWER fuer targettarget/focustarget): Toenung neu
+            local key = powerKey(sk)
+            if key and key ~= sk.powerKey then
+                sk.powerKey = key
+                Liquid.SetTint(sk.power, powerTint(sk))
+            end
+        end
     end
 end
 
 local function ensureTot()
-    local sk = skins.tot
-    if sk and sk.applied and not totTicker then totTicker = C_Timer.NewTicker(Skin.TOT_POLL, pollTot) end
-    if not (sk and sk.applied) then stopTot() end
+    local on = anyPolled()
+    if on and not totTicker then totTicker = C_Timer.NewTicker(Skin.TOT_POLL, pollTot) end
+    if not on then stopTot() end
 end
 
 --- Einstellungen neu lesen und alle Rahmen anwenden bzw. zurueckstellen (sofort, auch im Kampf: nur Alpha/eigene Frames)
@@ -1025,6 +1129,7 @@ function Skin.Refresh()
     if testActive and not engaged() then -- Fremd-Addon oder Modul aus: Testmodus endet
         testActive = false
         stopTestTicker()
+        hideSamples()
     end
     if Skin.XP then -- Erfahrungsleiste (XP.lua) folgt dem Skin
         local ok, err = pcall(Skin.XP.Refresh, engaged())
@@ -1066,6 +1171,52 @@ local function testFx()
     Fx.SetTestDebuffs(seq[(testIndex % #seq) + 1])
 end
 
+-- Beispiele im Testmodus (1.2.3): ohne Begleiter bzw. Fokus ist Blizzards Rahmen verborgen (Lucids Kinder mit ihm). Dann zeigt
+-- /vials test eine eigene Buehne der Mini-Vorschau (Preview.lua, nur eigene Frames, durchsichtig, keine Maus) an Blizzards Platz
+-- (Anker am PlayerFrame bzw. TargetFrame, nur gelesen); ein sichtbarer echter Rahmen bekommt die Testwerte selbst.
+Skin.TEST_SAMPLES = { pet = { anchor = "PlayerFrame", point = "TOPLEFT", rel = "BOTTOMLEFT", x = 20, y = 30, kind = "pet" },
+    focus = { anchor = "TargetFrame", point = "TOPLEFT", rel = "BOTTOMLEFT", x = 0, y = 0, kind = "normal" } }
+local samples = {} -- id -> Buehne
+local function frameVisible(id)
+    local ok, v = call(rootOf(id), "IsVisible")
+    return ok and not Compat.IsSecret(v) and v == true
+end
+
+hideSamples = function()
+    for id, st in pairs(samples) do
+        pcall(st.Destroy, st) -- Kern zurueck in den Vorrat der Vorschau (Frames lassen sich nicht freigeben)
+        samples[id] = nil
+    end
+end
+
+local function showSamples()
+    hideSamples()
+    local P = Skin.Preview
+    if not (P and P.New) then return end
+    for id, T in pairs(Skin.TEST_SAMPLES) do
+        if cfg.frames[id] and rootOf(id) and not frameVisible(id) then -- Rahmen fehlt im Client: kein Beispiel
+            local ok, st = pcall(P.New, UIParent)
+            if ok and st then
+                local anchor = _G[T.anchor]
+                st.frame:ClearAllPoints()
+                if isObject(anchor) then
+                    st.frame:SetPoint(T.point, anchor, T.rel, T.x, T.y)
+                else
+                    st.frame:SetPoint("CENTER", UIParent, "CENTER", 0, id == "pet" and -160 or -60)
+                end
+                pcall(st.frame.SetFrameStrata, st.frame, "MEDIUM")
+                pcall(st.frame.EnableMouse, st.frame, false)
+                st:SetBackground("world")
+                st:SetFrame(id)
+                st:SetKind(T.kind)
+                st:Show()
+                samples[id] = st
+            end
+        end
+    end
+end
+function Skin.TestSamples() return samples end -- Tests/Debug (nur lesen)
+
 local function testStep()
     testIndex = testIndex + 1
     testSlosh()
@@ -1076,6 +1227,10 @@ local function testStep()
             if not ok then recordError(err) end
         end
     end
+    for id, st in pairs(samples) do
+        pcall(st.SetLevel, st, "health", testValue(Skin.TEST_OFFSET[id] or 0) / Skin.TEST_MAX)
+        pcall(st.SetLevel, st, "power", testValue(2) / Skin.TEST_MAX)
+    end
 end
 
 --- Testmodus an/aus. Liefert true (an), false (aus) oder nil, Grund ("blocked")
@@ -1083,6 +1238,7 @@ function Skin.ToggleTest()
     if testActive then
         testActive = false
         stopTestTicker()
+        hideSamples()
         Skin.Refresh()
         for _, sk in pairs(skins) do if sk.applied then pcall(feed, sk, "snap") end end
         if ns.LiquidFx then -- Test-Schlieren weg, echter Stand
@@ -1100,6 +1256,8 @@ function Skin.ToggleTest()
     stopTestTicker()
     testTicker = C_Timer.NewTicker(Skin.TEST_STEP, testStep)
     testSlosh()
+    local okS, errS = pcall(showSamples)
+    if not okS then recordError(errS) end
     return true
 end
 
@@ -1112,13 +1270,21 @@ function Skin.IsApplied(id) return skins[id] ~= nil and skins[id].applied == tru
 function Skin.Get(id) return skins[id] end
 
 -- Ereignisse -----------------------------------------------------------------------------------------------------------------
-local UNIT_ID = { player = "player", target = "target" }
+-- Ereignis-Einheiten (je ein Frame mit Einheitenfilter); der Begleiter haengt im Fahrzeug an "player" (PetFrame.unit)
+Skin.EVENT_UNITS = { "player", "target", "focus", "pet" }
 
 local function onUnitEvent(event, unit)
     if not engaged() or type(unit) ~= "string" or Compat.IsSecret(unit) then return end
-    local id = UNIT_ID[unit]
-    local sk = id and skins[id]
-    if not (sk and sk.applied) then return end
+    for _, id in ipairs(Skin.FRAMES) do
+        local sk = skins[id]
+        if sk and sk.applied and not Skin.POLLED[id] and unitOf(sk) == unit then
+            local ok, err = pcall(Skin.HandleUnitEvent, sk, event)
+            if not ok then recordError(err) end
+        end
+    end
+end
+
+function Skin.HandleUnitEvent(sk, event)
     if testActive and event ~= "UNIT_DISPLAYPOWER" and event ~= "UNIT_NAME_UPDATE" and event ~= "UNIT_LEVEL"
         and event ~= "UNIT_FACTION" then return end
     if event == "UNIT_HEALTH" then
@@ -1149,8 +1315,9 @@ end
 -- filtert, kein Raid-/Plaketten-UNIT_HEALTH laeuft durch Lucid). Muster wie Style.lua updateListeners.
 local UNIT_EVENTS = { "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
     "UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION" }
-local EXTRA_EVENTS = { player = { "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE" }, target = { "UNIT_TARGET" } }
-local onUnitTarget, onVehicle
+local EXTRA_EVENTS = { player = { "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE", "UNIT_PET" }, target = { "UNIT_TARGET" },
+    focus = { "UNIT_TARGET" }, pet = {} }
+local onUnitTarget, onVehicle, onPet
 local evFrames = {}
 local function evFrame(unit)
     if evFrames[unit] then return evFrames[unit] end
@@ -1160,6 +1327,8 @@ local function evFrame(unit)
             onUnitTarget(u)
         elseif event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
             onVehicle(u)
+        elseif event == "UNIT_PET" then
+            onPet(u)
         else
             safeUnitEvent(event, u)
         end
@@ -1176,7 +1345,7 @@ setListening = function(on)
     on = on and true or false
     if on == listening then return end
     listening = on
-    for _, unit in ipairs({ "player", "target" }) do
+    for _, unit in ipairs(Skin.EVENT_UNITS) do
         local f = evFrame(unit)
         local list = {}
         for _, ev in ipairs(UNIT_EVENTS) do list[#list + 1] = ev end
@@ -1188,9 +1357,9 @@ setListening = function(on)
 end
 function Skin.IsListening() return listening end
 
-local function onTargetChanged()
+local function refreshIds(ids)
     if not engaged() then return end
-    for _, id in ipairs({ "target", "tot" }) do
+    for _, id in ipairs(ids) do
         local sk = skins[id]
         if sk and sk.applied then
             local ok, err = pcall(refreshUnit, sk)
@@ -1198,19 +1367,41 @@ local function onTargetChanged()
         end
     end
 end
-Compat.TryOn("PLAYER_TARGET_CHANGED", onTargetChanged)
+Compat.TryOn("PLAYER_TARGET_CHANGED", function() refreshIds({ "target", "tot" }) end)
+-- Fokus gewechselt: Blizzard zeigt/versteckt den FocusFrame selbst (gesichert); Lucids Kinder folgen, hier nur neu einlesen
+Compat.TryOn("PLAYER_FOCUS_CHANGED", function() refreshIds({ "focus", "focustarget" }) end)
+-- Ziel des Ziels bzw. des Fokus je Einheit
+Skin.TOT_OF = { target = "tot", focus = "focustarget" }
 onUnitTarget = function(unit)
-    if unit ~= "target" or not engaged() then return end
-    local sk = skins.tot
-    if sk and sk.applied then
-        local ok, err = pcall(refreshUnit, sk)
-        if not ok then recordError(err) end
+    local totId = Skin.TOT_OF[unit]
+    if not totId or not engaged() then return end
+    local deco = Skin.Deco
+    if deco and deco.SyncAuraLine then -- Blizzard zeigt/versteckt das ToT hier: Auren-Reihenbreite nachziehen
+        pcall(deco.SyncAuraLine, skins[unit])
+        if C_Timer and C_Timer.After then C_Timer.After(0, function() pcall(deco.SyncAuraLine, skins[unit]) end) end
     end
+    refreshIds({ totId })
 end
+
+-- Begleiter: neue Einheit (UNIT_PET, Fahrzeug, PET_UI_UPDATE). Blizzard setzt PetFrame.unit im selben Ereignis (Reihenfolge
+-- offen): im naechsten Bild neu anwenden (nur eigene Frames, auch im Kampf erlaubt)
+local function petChanged()
+    if not active then return end
+    C_Timer.After(0, function()
+        local ok, err = pcall(apply, "pet")
+        if not ok then recordError(err) end
+    end)
+end
+Skin.PetChanged = petChanged
+onPet = function(unit)
+    if unit == "player" then petChanged() end
+end
+Compat.TryOn("PET_UI_UPDATE", petChanged)
 
 -- Fahrzeug: Spielerrahmen zurueck an Blizzard bzw. wieder skinnen
 onVehicle = function(unit)
     if unit == "player" and active then
+        petChanged() -- PetFrame zeigt im Fahrzeug den Spieler
         C_Timer.After(0, function()
             pcall(apply, "player")
             if Skin.AltMana then pcall(Skin.AltMana.Refresh, engaged()) end -- Mana-Roehre folgt dem Spielerrahmen
@@ -1250,6 +1441,7 @@ ns.RegisterModule("unitframes", {
         active = false
         testActive = false
         stopTestTicker()
+        hideSamples()
         Skin.Refresh()
     end,
 })
@@ -1276,8 +1468,9 @@ function Skin.Debug()
     ns.Print("frames.skin enabled=%s test=%s engaged=%s blocker=%s lockdown=%s vehicle=%s glide=%s",
         yn(c.enabled), yn(testActive), yn(engaged()), tostring(blocker or "-"), yn(InCombatLockdown() == true),
         yn(inVehicle()), yn(Liquid.CanGlide()))
-    ns.Print("frames.config player=%s target=%s tot=%s smooth=%s trail=%s style=%s", yn(c.frames.player),
-        yn(c.frames.target), yn(c.frames.tot), yn(c.liquid.smooth), yn(c.liquid.trail), c.liquid.style)
+    ns.Print("frames.config player=%s target=%s tot=%s focus=%s focustarget=%s pet=%s smooth=%s trail=%s style=%s",
+        yn(c.frames.player), yn(c.frames.target), yn(c.frames.tot), yn(c.frames.focus), yn(c.frames.focustarget),
+        yn(c.frames.pet), yn(c.liquid.smooth), yn(c.liquid.trail), c.liquid.style)
     for _, id in ipairs(Skin.FRAMES) do -- Eigenwerte je Rahmen (Schema 2)
         local own = type(c.per) == "table" and type(c.per[id]) == "table" and c.per[id].liquid
         if type(own) == "table" then
@@ -1332,10 +1525,15 @@ function Skin.Debug()
                 yn(sk.portrait ~= nil), yn(sk.nameFs ~= nil), yn(sk.levelFs ~= nil), tostring(level(sk.hb) or "?"),
                 tostring(sk.health and sk.health.root and level(sk.health.root) or "?"))
             ns.Print("frames.%s.missing=%s", id, #sk.missing > 0 and table.concat(sk.missing, ",") or L.NP_NONE)
+            if id == "pet" or id == "focus" then -- Einheit des Begleiters (Fahrzeug) bzw. Fokusgroesse (klein = Scale 0.75)
+                local small = root and field(root, "smallSize")
+                ns.Print("frames.%s unit=%s small=%s", id, tostring(unitOf(sk)), small == nil and "-" or yn(small == true))
+            end
         end
     end
     local hooks = {}
     for _, name in ipairs(Skin.REAPPLY_HOOKS) do hooks[#hooks + 1] = name .. "=" .. tostring(hookStatus[name] or "-") end
+    for _, name in ipairs({ "PetFrameOnShow", "FocusSetSmallSize" }) do hooks[#hooks + 1] = name .. "=" .. tostring(hookStatus[name] or "-") end
     ns.Print("frames.hooks %s", table.concat(hooks, " "))
     if Skin.Deco then Skin.Deco.Debug() end
     if Skin.Portrait then Skin.Portrait.Debug() end

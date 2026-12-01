@@ -29,8 +29,9 @@ Preview.TESTS = { "heal", "hit", "mana", "regen", "countdown", "cdring", "cdtint
 Preview.TESTS_BY_PAGE = { general = { "all" },
     liquid = { "heal", "hit", "mana", "regen", "countdown", "cdring", "cdtint", "cdfill", "cdglow", "slosh", "shield", "poison", "curse", "disease", "magic" },
     portrait = { "hit", "heal", "combat", "death", "low" }, text = { "numbers" }, font = { "numbers" } }
-Preview.FRAMES = { player = true, target = true }
-Preview.KINDS = { player = true, normal = true, elite = true, rare = true, rareelite = true, boss = true }
+-- 1.2.3: Fokus (Ziel-Optik, eigene Einstellungen) und Begleiter (kleine Phiole); Ziel-Art "pet" zeigt den Beispiel-Begleiter
+Preview.FRAMES = { player = true, target = true, focus = true, pet = true }
+Preview.KINDS = { player = true, normal = true, elite = true, rare = true, rareelite = true, boss = true, pet = true }
 Preview.LEVEL_KINDS = { health = true, power = true, xp = true }
 Preview.DEBUFFS = { poison = "Poison", curse = "Curse", disease = "Disease", magic = "Magic" }
 -- Beispielrahmen wie Blizzards PlayerFrame/TargetFrame (232 x 100) oben in der Buehne; Ersatz-Regionen (TOPLEFT-Versatz) an
@@ -39,12 +40,17 @@ Preview.BOX = { w = 232, h = 100, x = 14, y = -8, level = 10 }
 Preview.REGIONS = {
     player = { portrait = { 24, -19 }, health = { 85, -41 }, power = { 85, -62 } },
     target = { portrait = { 150, -19 }, health = { 23, -41 }, power = { 23, -62 } },
+    -- Begleiter wie Blizzards PetFrame (120 x 49, Portrait 37 bei 5/-5, Leben rechts daneben, Ressource darunter), mittig im Kasten
+    pet = { portrait = { 61, -30 }, health = { 100, -42 }, power = { 100, -53 } },
 }
+Preview.REGIONS.focus = Preview.REGIONS.target
 Preview.XP = { w = 228, h = 9, x = 16, y = -150 }
 Preview.BACK = { 0.045, 0.035, 0.03, 0.92 }
 -- Hintergruende der Buehne (Stage:SetBackground): dunkel (Standard), hell (weiss), Spielwelt (durchsichtig, false)
 Preview.BACKGROUNDS = { dark = Preview.BACK, light = { 1, 1, 1, 1 }, world = false }
-Preview.MAX = { player = { health = 16842, power = 6000 }, target = { health = 120000, power = 100 }, xp = 9800, rested = 1500 }
+Preview.MAX = { player = { health = 16842, power = 6000 }, target = { health = 120000, power = 100 }, xp = 9800, rested = 1500,
+    pet = { health = 4200, power = 100 } }
+Preview.MAX.focus = Preview.MAX.target
 Preview.DEFAULT_LEVEL = { health = 0.72, power = 0.55, xp = 0.43 }
 Preview.TARGET_LEVEL = 30
 -- "Wie Blizzard" in Blizzards Lage: Versatz der Mitte von Blizzards TextString zur Mitte seiner Leiste (UI); gelesen am echten
@@ -235,11 +241,20 @@ end
 
 -- Anwenden / Abbauen -----------------------------------------------------------------------------------------------------
 local function shownId(core)
-    if core.kind ~= "normal" then return "target" end -- Ziel-Art gewaehlt: Ziel-Optik mit Zier
+    if core.kind == "pet" then return "pet" end -- Ziel-Art Begleiter: der Beispiel-Begleiter
+    if core.kind ~= "normal" then -- Ziel-Art gewaehlt: Ziel-Optik mit Zier (beim Fokus dessen eigene Einstellungen)
+        return core.frameId == "focus" and "focus" or "target"
+    end
+    if core.frameId == "pet" then return "pet" end
     return core.frameId
 end
 
 local function setName(sk)
+    if sk.id == "pet" then -- Name des echten Begleiters, wenn lesbar; sonst die Beschriftung
+        local ok, name = pcall(UnitName, "pet")
+        sk.name:SetText(ok and Compat.Str(name) or ns.L.UI_PREVIEW_PET_NAME)
+        return
+    end
     local ok, name = pcall(UnitName, "player")
     if not (ok and pcall(sk.name.SetText, sk.name, name)) then sk.name:SetText("") end
     if sk.levelText and sk.id == "player" then
@@ -303,6 +318,7 @@ end
 --- Roehren-Farbe der Buehne: wie Skin.HealthColorTint, nur mit dem Beispiel statt der Einheit: Spieler-Buehne = eigene Klasse, Ziel-Art
 --- "player" = Spieler als Ziel (eigene Klasse als Beispiel), sonst ein feindlicher NPC
 function Preview.HealthTint(frameId, mode, kind)
+    if frameId == "pet" then return Skin.TINTS.friendly end -- Begleiter: freundlich (kein Spieler, keine Klassenfarbe)
     local player = frameId == "player"
     local isPlayerUnit = player or kind == "player"
     if (mode == "class" or mode == "classnpc") then
@@ -325,11 +341,12 @@ local function applySk(core, sk)
     Liquid.SetStyle(sk.health, lq.style) -- vor dem Layout
     Liquid.SetStyle(sk.power, lq.style)
     Skin.PreviewLayout(sk)
-    Liquid.SetOptions(sk.health, lq.smooth, lq.trail)
+    local small = Skin.KindOf(sk.id) == "tot" -- Begleiter: wie am echten Rahmen ohne Spur und Effekte
+    Liquid.SetOptions(sk.health, lq.smooth, lq.trail and not small)
     Liquid.SetOptions(sk.power, lq.smooth, false)
     local player = sk.id == "player"
     -- wie am echten Rahmen: Schlieren und Ressourcen-Effekte nur beim Spieler
-    Liquid.SetFx(sk.health, "preview-health", lq.fx, lq.debuffs and player or false)
+    Liquid.SetFx(sk.health, "preview-health", lq.fx and not small, lq.debuffs and player or false)
     Liquid.SetFx(sk.power, "preview-power", lq.fx and player, false)
     if ns.LiquidFizz then
         ns.LiquidFizz.SetPulse(sk.power, player and lq.regenPulse == true)
@@ -629,7 +646,7 @@ function Stage:SetBackground(mode)
     if self.core then setBackground(self.core, mode) end
 end
 
---- Rahmen der Buehne: "player" | "target" (Optik aus GetFrameConfig(id)); Unbekanntes => "player"
+--- Rahmen der Buehne: "player" | "target" | "focus" | "pet" (Optik aus GetFrameConfig(id)); Unbekanntes => "player"
 function Stage:SetFrame(id)
     local core = self.core
     if not core then return end
@@ -647,7 +664,8 @@ function Stage:SetLevel(kind, frac)
     if core.shown then feedLevels(core, true) end
 end
 
---- Ziel-Art "normal" | "elite" | "rare" | "rareelite" | "boss"; ungleich normal zeigt die Buehne die Ziel-Optik mit Zier
+--- Ziel-Art "normal" | "elite" | "rare" | "rareelite" | "boss" | "player" | "pet"; ungleich normal zeigt die Buehne die Ziel-Optik
+--- mit Zier (beim Fokus dessen Einstellungen), "pet" den Beispiel-Begleiter
 function Stage:SetKind(art)
     local core = self.core
     if not (core and Preview.KINDS[art]) or core.kind == art then return end

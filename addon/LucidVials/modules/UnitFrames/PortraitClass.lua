@@ -74,9 +74,10 @@ local function show(P)
     tex:SetTexCoord(0, 1, 0, 1)
     local cls = Class.UnitClassFile(P.unit)
     local mode = cls and setIcon(tex, cls) or nil
-    if not mode then
+    if not mode then -- (das Klassensymbol selbst hat keine Blickrichtung und bleibt ungespiegelt)
         tex:SetTexCoord(0, 1, 0, 1)
         if type(SetPortraitTexture) == "function" then pcall(SetPortraitTexture, tex, P.unit, true) end
+        U.fullCoords(P, tex) -- NPC/verborgene Identitaet: echtes Portrait, die Blickrichtung des Rahmens gilt (1.2.3 H2)
         mode = "portrait"
     end
     Class.stats[mode] = Class.stats[mode] + 1
@@ -98,7 +99,11 @@ function Class.Deactivate(P)
     if s then s.mode, s.class = nil, nil end
 end
 
-function Class.Configure(P, cfg) P.cfg = cfg end
+function Class.Configure(P, cfg)
+    P.cfg = cfg
+    local s = P.s.classicon
+    if s and s.mode == "portrait" then U.fullCoords(P, P.base) end -- Blickrichtung umgeschaltet: Portrait-Bild spiegeln bzw. zurueck
+end
 
 function Class.Refresh(P)
     if P.s.classicon then show(P) end
