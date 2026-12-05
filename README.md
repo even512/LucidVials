@@ -3,7 +3,7 @@
 Your player, target and target-of-target frames as bronze glass vials with living liquid, plus an experience tube. The
 liquid sloshes when you run, turn or jump, settles when you stand still, glides to new values and leaves a glowing damage
 trail. Hits, heals, mana regeneration and debuffs show as small effects inside the glass. Made for WoW Forever
-(Interface 16001); it runs on Retail (Interface 120105) from the same download.
+(Interface 16001); it runs on Retail (Interface 120107) from the same download.
 
 Lucid Vials reskins Blizzard's own frames. Clicks, the right-click menu, focus and Edit Mode stay Blizzard's; nothing is
 secure-templated or replaced, so it works in combat. If another unit frame addon (ElvUI unit frames, Shadowed Unit Frames,

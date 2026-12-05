@@ -3,6 +3,7 @@
 -- als Skin.Defaults/Validate/RegisterArea/GetConfig/Set/SetOverride/HasOverride nach aussen.
 --
 -- Aufbau:  { enabled, frames = { player, target, tot, focus, focustarget, pet, party, raidparty, raid }, xp, altMana, auraSize, party = { look },
+--            deco = { player, classBadge = { player, target, focus } },     -- Zier/Wappen (1.2.4), nur "fuer alle"
 --            raidparty = { look, <Kachel> }, raid = { look, <Kachel> },   (Kachel: Schema.TILE_DEFAULT)
 --            liquid = {...}, text = {...}, font = {...}, portrait = {...},          -- "fuer alle"
 --            per = { player = { <bereich> = {...} }, target = ..., tot = ..., party = ... } } -- Eigenwert je Rahmen (fehlt = erbt)
@@ -46,13 +47,50 @@ Schema.SHARED_ELEMENT = "xp" -- text/font-Element, das nur "fuer alle" gilt (die
 -- altMana: Mana-Roehre in Gestalt (AltMana.lua), gilt nur "fuer alle" wie xp
 -- combatGlow: Kampf-Schimmer um den Spieler-Ring (Combat.lua, Standard aus), gilt nur "fuer alle"
 -- party/raidparty/raid: Einstellungen der Rahmengruppen (Optik), gelten nur "fuer alle"
+-- deco: Zier am Spieler-Ring und Klassen-Wappen (1.2.4, Deco.lua), gilt nur "fuer alle"
 local RESERVED = { enabled = true, frames = true, xp = true, altMana = true, combatGlow = true, auraSize = true, per = true, party = true,
-    raidparty = true, raid = true }
+    raidparty = true, raid = true, deco = true }
 
 -- Auren-Groesse am Ziel (unitframes.auraSize, ganze Pixel/UI-Einheiten; Deco.lua legt Knoepfe, Abstaende und Reihen danach aus)
 Schema.AURA_SIZE = { default = 22, min = 14, max = 36 }
 
 local copy = Store.DeepCopy
+
+-- Zier und Wappen (1.2.4 W1/W2, Deco.lua), unitframes.deco:
+--   player     = Zier am Spieler-Ring: none (Standard, wie 1.2.3) | elite | rare | rareelite | boss (die Ziel-Zier, gespiegelt) |
+--                class (Klassen-Ornament, kommt mit 1.2.5; ohne Bild still wie none)
+--   classBadge = { player, target, focus }: kleines Klassen-Wappen aussen am Ringband (nur Spieler-Einheiten), Standard aus
+Schema.DECO_PLAYER = { none = true, elite = true, rare = true, rareelite = true, boss = true, class = true }
+Schema.BADGE_FRAMES = { "player", "target", "focus" }
+local BADGE_SET = { player = true, target = true, focus = true }
+
+function Schema.DecoDefaults()
+    return { player = "none", classBadge = { player = false, target = false, focus = false } }
+end
+
+--- Zier/Wappen feldweise pruefen: bereinigte Kopie und das erste ungueltige Feld
+local function validateDeco(x)
+    local out = Schema.DecoDefaults()
+    if type(x) ~= "table" then return out, "deco" end
+    local bad = nil
+    for k, v in pairs(x) do
+        if k == "player" then
+            if type(v) == "string" and Schema.DECO_PLAYER[v] then out.player = v elseif not bad then bad = "deco.player" end
+        elseif k == "classBadge" then
+            if type(v) ~= "table" then
+                if not bad then bad = "deco.classBadge" end
+            else
+                for fk, fv in pairs(v) do
+                    if BADGE_SET[fk] then
+                        if type(fv) == "boolean" then out.classBadge[fk] = fv elseif not bad then bad = "deco.classBadge." .. tostring(fk) end
+                    end -- unbekannte Rahmen fallen weg
+                end
+            end
+        end -- unbekannte Felder fallen weg
+    end
+    return out, bad
+end
+Schema.ValidateDeco = validateDeco
 
 -- Optik je Rahmengruppe (party.look): full = volle Roehre, lite = Sparhebel (kein Schwappen, gedrosselter Takt, keine Spur/
 -- Effekte), static = Roehre ohne Treiber (fester Pegel, nur bei Wertaenderung neu gezeichnet)
@@ -285,7 +323,7 @@ function Schema.Defaults()
     local out = { enabled = true, frames = { player = true, target = true, tot = true, focus = true, focustarget = true, pet = true,
         party = true, raidparty = false, raid = false },
         xp = true, altMana = true, combatGlow = false, auraSize = Schema.AURA_SIZE.default, party = (validateGroup("party", {})),
-        raidparty = (validateGroup("raidparty", {})), raid = (validateGroup("raid", {})) }
+        raidparty = (validateGroup("raidparty", {})), raid = (validateGroup("raid", {})), deco = Schema.DecoDefaults() }
     for _, name in ipairs(areaOrder) do out[name] = areas[name].defaults() end
     return out
 end
@@ -337,6 +375,10 @@ function Schema.Validate(v)
         elseif Schema.GROUP_LOOK[k] then
             local g, d = validateGroup(k, x)
             out[k] = g
+            if d then mark(d) end
+        elseif k == "deco" then
+            local dc, d = validateDeco(x)
+            out.deco = dc
             if d then mark(d) end
         elseif k == "per" then
             local per, d = validatePer(x)

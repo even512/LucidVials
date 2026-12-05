@@ -32,6 +32,22 @@ local EN = {
     UI_PORTRAIT_NOTE = "Hit and heal reactions at the target only appear when the game sends combat events for the target. Resting only reacts at the player.",
     PORTRAIT_TEST_RUN = "Portrait test: hit, heal, low health and rest on %d frame(s), about 11 seconds.",
     PORTRAIT_TEST_STATIC = "No animated portrait is active. Choose a style on the Portrait page (/vials config portrait).",
+    -- Zier am Spieler und Klassen-Wappen (1.2.4, Deco.lua)
+    UI_PORTRAIT_HEAD_DECO = "Ornament & class crest",
+    UI_DECO_PLAYER = "Player ornament",
+    UI_DECO_PLAYER_TIP = "Puts one of the target ornaments around your own portrait ring, mirrored to the outside: the gold, silver or silver-gold dragon or the boss crest. Level plate, PvP crest and the tube sockets stay free.",
+    UI_DECO_NONE = "None",
+    UI_DECO_ELITE = "Elite (gold dragon)",
+    UI_DECO_RARE = "Rare (silver dragon)",
+    UI_DECO_RAREELITE = "Rare elite (silver-gold dragon)",
+    UI_DECO_BOSS = "Boss (crest)",
+    UI_DECO_BADGE = "Class crest",
+    UI_DECO_BADGE_TIP = "A small class crest in a setting on the outside of the portrait ring, in addition to the portrait. Only for players (never for NPCs) and not with the portrait style \"Class icon\", which already shows it.",
+    HELP_FRAMES_TESTSPIELER = "/vials test player elite||rare||rareelite||boss||normal||off - preview the player ornament and the class crest at the player frame without changing the settings",
+    FRAMES_PDECO_USAGE = "Usage: /vials test player elite||rare||rareelite||boss||normal||off",
+    FRAMES_PDECO_TEST_ON = "Player ornament test: %s (end with /vials test player off).",
+    FRAMES_PDECO_TEST_OFF = "Player ornament test ended, the settings apply again.",
+    FRAMES_PDECO_NOFRAME = "The player frame is not skinned right now (/vials on); the test shows once it is.",
 }
 
 local DE = {
@@ -63,6 +79,22 @@ local DE = {
     UI_PORTRAIT_NOTE = "Treffer- und Heilungsreaktionen am Ziel erscheinen nur, wenn das Spiel Kampfereignisse für das Ziel sendet. Ruhe reagiert nur am Spieler.",
     PORTRAIT_TEST_RUN = "Portrait-Test: Treffer, Heilung, wenig Leben und Ruhe an %d Rahmen, etwa 11 Sekunden.",
     PORTRAIT_TEST_STATIC = "Kein animiertes Portrait aktiv. Wähle einen Stil im Reiter Portrait (/vials config portrait).",
+    -- Zier am Spieler und Klassen-Wappen (1.2.4, Deco.lua)
+    UI_PORTRAIT_HEAD_DECO = "Zier & Klassen-Wappen",
+    UI_DECO_PLAYER = "Spieler-Zier",
+    UI_DECO_PLAYER_TIP = "Legt eine der Ziel-Zierden um den eigenen Portrait-Ring, nach außen gespiegelt: den goldenen, silbernen oder silber-goldenen Drachen oder den Boss-Kamm. Stufen-Plakette, PvP-Wappen und die Rohraufnahmen bleiben frei.",
+    UI_DECO_NONE = "Keine",
+    UI_DECO_ELITE = "Elite (Gold-Drache)",
+    UI_DECO_RARE = "Rar (Silber-Drache)",
+    UI_DECO_RAREELITE = "Rar-Elite (Silber-Gold-Drache)",
+    UI_DECO_BOSS = "Boss (Kamm)",
+    UI_DECO_BADGE = "Klassen-Wappen",
+    UI_DECO_BADGE_TIP = "Ein kleines Klassen-Wappen in einer Fassung außen am Portrait-Ring, zusätzlich zum Portrait. Nur bei Spielern (nie bei NPCs) und nicht beim Portrait-Stil „Klassensymbol“, der es schon zeigt.",
+    HELP_FRAMES_TESTSPIELER = "/vials test spieler elite||rare||rareelite||boss||normal||aus - Spieler-Zier und Klassen-Wappen am Spielerrahmen ansehen, ohne die Einstellungen zu ändern",
+    FRAMES_PDECO_USAGE = "Aufruf: /vials test spieler elite||rare||rareelite||boss||normal||aus",
+    FRAMES_PDECO_TEST_ON = "Spieler-Zier-Test: %s (aus mit /vials test spieler aus).",
+    FRAMES_PDECO_TEST_OFF = "Spieler-Zier-Test beendet, es gelten wieder die Einstellungen.",
+    FRAMES_PDECO_NOFRAME = "Der Spielerrahmen ist gerade nicht umgestaltet (/vials on); der Test zeigt sich, sobald er es ist.",
 }
 
 for k, v in pairs(EN) do ns.Locales.enUS[k] = v end

@@ -37,7 +37,24 @@
 --     Horde/Allianz (UnitFactionGroup). Secret oder unlesbar => Blizzards Symbol bleibt sichtbar, kein eigenes. Atlas
 --     (UI-HUD-UnitFrame-Player-PVP-*), fehlt er: klassische Datei (Interface\TargetingFrame\UI-PVP-*). Neu bei Zielwechsel,
 --     UNIT_FACTION und PLAYER_FLAGS_CHANGED. Mini-Vorschau: Spieler-Buehne mit dem Stand des Spielers, Ziel-Buehne ohne.
--- /vials test ziel <art> zeigt die Zier ohne passendes Ziel (am Ziel bzw. an einem eigenen Testrahmen).
+--   * Zier am Spieler (1.2.4 W1, unitframes.deco.player = none|elite|rare|rareelite|boss|class, Standard none = wie 1.2.3):
+--     dieselben Teile wie am Ziel (uf-ziel-*, Hinter- und Vorderlage), waagerecht gespiegelt (SetTexCoord 1,0; Ringmitte der
+--     Hinterlage bei 1 - cx). Eigene Texturen pzBack/pzFront, die Ziel-Zier (zBack/zFront) bleibt unberuehrt. "class"
+--     (Klassen-Ornamente) kommt mit 1.2.5; ohne Bild still wie none, in der Auswahl noch nicht angeboten.
+--   * Klassen-Wappen (1.2.4 W2, unitframes.deco.classBadge.player/target/focus, Standard aus): kleine Fassung (uf-ziel-marker-
+--     small wie Quest/PvP) aussen auf dem Ringband mit dem Klassensymbol (PortraitClass.lua: Atlas classicon-<KLASSE>, sonst
+--     UI-Classes-Circles + CLASS_ICON_TCOORDS) in runder Maske. Nur Spieler mit lesbarer Klasse (Class.UnitClassFile; secret
+--     oder NPC => nichts), aus beim Portrait-Stil "classicon" (das Portrait zeigt das Symbol schon).
+--   * Plaetze am Ring (Grad gegen den Uhrzeigersinn ab rechts; Spieler = ungespiegelt, Ziel/Fokus = 180 - Winkel):
+--       Raidmarker (nur Ziel/Fokus) 90 oben; Quest-Fassung Ziel 36 (Boss 10); PvP-Abzeichen Spieler 148, Ziel 32;
+--       Stufen-Plakette Spieler unten links (~225), Ziel unten rechts (~-45); Rohraufnahmen innen (Spieler rechts etwa -49..26,
+--       Ziel links 154..229); Klassen-Wappen Spieler 184, Ziel/Fokus -4 (Fassung 0,21: je etwa +-14 Grad) - aussen
+--       zwischen PvP-Abzeichen und Plakette, mit wenigen Grad Abstand zu beiden. Die Boss-Quest-Fassung (10) ueberlappt den
+--       Wappen-Platz am Ziel; beides zugleich kommt nicht vor (Wappen nur bei Spielern, Quest-Symbol nur bei NPCs).
+--       Die Zier am Spieler ist das Spiegelbild der Ziel-Zier und laesst damit dieselben Plaetze frei wie dort (PvP, Plakette,
+--       Aufnahmen); ihre Vorderlage liegt nicht unter dem Wappen (Test: Alpha der Vorderlagen am Wappen-Platz).
+-- /vials test ziel <art> zeigt die Zier ohne passendes Ziel (am Ziel bzw. an einem eigenen Testrahmen); /vials test spieler <art>
+-- (1.2.4) Zier und Wappen am Spielerrahmen ohne Einstellung (normal = nur Wappen, aus = wieder nach Profil).
 -- Mini-Vorschau (Preview.lua, sk.preview): Ziel-Art je Instanz (sk.previewKind statt des modulglobalen S.test), ohne Auren,
 -- Raidmarker und Quest-Symbol, Stufe aus sk.previewLevel; echte Ziele und Questie bleiben unberuehrt.
 local _, ns = ...
@@ -121,8 +138,18 @@ Deco.QUEST_DELAY, Deco.QUESTIE_RECHECK = 0.3, 0.05
 Deco.TEST_ARGS = { elite = "elite", rare = "rare", rareelite = "rareelite", boss = "boss", normal = "normal",
     aus = "off", off = "off" }
 Deco.TEST_FRAME = { x = 260, y = 120, w = 170, h = 120 }
+-- Zier am Spieler (1.2.4 W1): unitframes.deco.player -> Art der Ziel-Zier (gespiegelt); "none" und "class" (Klassen-Ornamente
+-- erst mit 1.2.5, ohne Bild still wie "none") fehlen hier
+Deco.PLAYER_KINDS = { elite = "elite", rare = "rare", rareelite = "rareelite", boss = "boss" }
+-- Klassen-Wappen (1.2.4 W2): Lage wie Deco.PVP (Grad gegen den Uhrzeigersinn ab rechts, ungespiegelt = Spieler; Ziel/Fokus
+-- spiegeln), Fassung (x Ringgroesse), Symbol (x Fassung, runde Maske); Rahmen -> Einheit
+Deco.BADGE = { angle = 184, sock = 0.21, icon = 0.64 }
+Deco.BADGE_UNIT = { player = "player", target = "target", focus = "focus" }
+-- /vials test spieler <art>: Zier und Wappen am Spielerrahmen ohne Einstellung (normal = nur Wappen, aus = wieder nach Profil)
+Deco.PLAYER_TEST_ARGS = { elite = "elite", rare = "rare", rareelite = "rareelite", boss = "boss", normal = "none",
+    aus = "off", off = "off" }
 
-local S = { test = nil, tf = nil, errors = {}, errorCount = 0, questPending = false, questieHooked = false,
+local S = { test = nil, ptest = nil, tf = nil, errors = {}, errorCount = 0, questPending = false, questieHooked = false,
     questieHidden = setmetatable({}, { __mode = "k" }), questieHiddenN = 0, auraInitFail = false,
     totHooked = setmetatable({}, { __mode = "k" }),
     auraFrames = setmetatable({}, { __mode = "k" }) } -- Aura-Knoepfe -> { icon, count } (zum Umdimensionieren)
@@ -541,10 +568,34 @@ local function buildPvp(sk)
     sk.pvpIcon = newTex(sk.deco, "OVERLAY", nil, 1)
 end
 
+--- Zier am Spieler (1.2.4 W1): dieselben zwei Lagen wie am Ziel (hinten unter dem Ring, vorn darueber), waagerecht gespiegelt
+local function buildPlayerZier(sk)
+    if sk.id ~= "player" or not (sk.ringFrame and sk.deco) then return end
+    sk.pzBack = newTex(sk.ringFrame, "BORDER")
+    sk.pzFront = newTex(sk.deco, "BACKGROUND")
+end
+
+--- Klassen-Wappen (1.2.4 W2): kleine Fassung wie das PvP-Abzeichen, Klassensymbol in runder Maske
+local function buildBadge(sk)
+    if not (Deco.BADGE_UNIT[sk.id] and sk.deco) then return end
+    sk.cbSock = newTex(sk.deco, "ARTWORK", Deco.TEX.markerSmall, 1)
+    sk.cbIcon = newTex(sk.deco, "OVERLAY", nil, 1)
+    if type(field(sk.deco, "CreateMaskTexture")) == "function" then
+        local okM, m = pcall(sk.deco.CreateMaskTexture, sk.deco)
+        if okM and m then
+            pcall(m.SetTexture, m, Deco.TEX.mask, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            m:SetAllPoints(sk.cbIcon)
+            pcall(sk.cbIcon.AddMaskTexture, sk.cbIcon, m)
+        end
+    end
+end
+
 function Deco.Build(sk)
     -- Ring mit Aufnahmen: im Ring-Frame neben uf-ring (gleiche Ebene ueber den Roehren, Zier-Hinterlage darunter)
     if Skin.SOCKET.ids[sk.id] then sk.socket = newTex(sk.ringFrame, "ARTWORK", Skin.SOCKET.path) end
     buildPvp(sk)
+    buildPlayerZier(sk)
+    buildBadge(sk)
     if Skin.Combat then safe(Skin.Combat.Build, sk) end -- Kampf-Schimmer (Combat.lua, nur Spieler)
     if not isTargetKind(sk) then return end
     buildTarget(sk)
@@ -763,8 +814,54 @@ local function layoutPvp(sk)
     polar(sk.pvpIcon, sk.ring, a, rm, size * P.sock * P.icon)
 end
 
+--- Klassen-Wappen aussen auf dem Ringband (wie das PvP-Abzeichen), Ziel/Fokus gespiegelt
+local function layoutBadge(sk)
+    if not (sk.cbSock and sk.ring) then return end
+    local B, size = Deco.BADGE, sk.ringSize or 72
+    local rm = size / 2 * (Deco.RING.inner + Deco.RING.outer) / 2
+    local mirrored = Skin.SPEC[sk.id] and Skin.SPEC[sk.id].mirrored
+    local a = mirrored and (180 - B.angle) or B.angle
+    polar(sk.cbSock, sk.ring, a, rm, size * B.sock)
+    polar(sk.cbIcon, sk.ring, a, rm, size * B.sock * B.icon)
+end
+
+--- Zier am Spieler: Lagen wie placeKind (Ziel), aber waagerecht gespiegelt - die Ringmitte der Hinterlage liegt bei 1 - cx,
+--- Fluegel und Kamm zeigen nach aussen (links), die Plakette unten links und das PvP-Abzeichen oben links bleiben frei
+local function placePlayerZier(sk)
+    if not sk.pzBack then return end
+    local kind = sk.pzKind
+    if not (kind and sk.ring) then
+        sk.pzBack:Hide()
+        sk.pzFront:Hide()
+        return
+    end
+    local G, size = Deco.GEO, sk.ringSize or 72
+    local k = size / 2 * Deco.RING.inner / G.rin
+    local g = G[kind]
+    local x0, y0 = -(1 - g.cx) * G.backW * k, g.cy * G.backH * k
+    sk.pzBack:SetTexture(Deco.KIND_TEX[kind])
+    sk.pzBack:SetTexCoord(1, 0, 0, 1)
+    sk.pzBack:ClearAllPoints()
+    sk.pzBack:SetPoint("TOPLEFT", sk.ring, "CENTER", x0, y0)
+    sk.pzBack:SetSize(G.backW * k, G.backH * k)
+    sk.pzFront:SetTexture(Deco.KIND_TEX[kind] .. "-front")
+    sk.pzFront:SetTexCoord(1, 0, 0, 1)
+    sk.pzFront:ClearAllPoints()
+    if g.tall then
+        sk.pzFront:SetPoint("TOPLEFT", sk.ring, "CENTER", x0, y0)
+        sk.pzFront:SetSize(G.backW * k, G.backH * k)
+    else
+        sk.pzFront:SetPoint("CENTER", sk.ring, "CENTER", 0, 0)
+        sk.pzFront:SetSize(G.front * k, G.front * k)
+    end
+    sk.pzBack:Show()
+    sk.pzFront:Show()
+end
+
 function Deco.Layout(sk)
     layoutPvp(sk)
+    layoutBadge(sk)
+    placePlayerZier(sk)
     if Skin.Combat then safe(Skin.Combat.Layout, sk) end
     if sk.zBack then layoutTarget(sk) end
     if sk.auras then safe(layoutAuras, sk) end
@@ -1103,8 +1200,89 @@ local function refreshPvp(sk)
 end
 Deco.RefreshPvp = function(sk) if sk and sk.applied then safe(refreshPvp, sk) end end
 
+-- Zier am Spieler und Klassen-Wappen (1.2.4 W1/W2) -----------------------------------------------------------------------
+--- Einstellungen unitframes.deco ("fuer alle"); fehlt der Abschnitt, die Standards (keine Zier, kein Wappen)
+local function decoConfig()
+    local ok, c = pcall(Skin.GetConfig)
+    local d = ok and type(c) == "table" and c.deco or nil
+    if type(d) == "table" and type(d.classBadge) == "table" then return d end
+    return { player = "none", classBadge = {} }
+end
+Deco.Config = decoConfig
+
+--- Zier-Art am Spieler: Test (/vials test spieler, nicht in der Vorschau) vor Profil; nil = keine Zier
+function Deco.PlayerKind(sk)
+    local want = (S.ptest and not (sk and sk.preview)) and S.ptest or decoConfig().player
+    return Deco.PLAYER_KINDS[want] -- "class": Klassen-Ornamente kommen mit 1.2.5, bis dahin still wie "none"
+end
+
+local function refreshPlayerZier(sk)
+    if not sk.pzBack then return end
+    sk.pzKind = Deco.PlayerKind(sk)
+    placePlayerZier(sk)
+end
+
+--- Portrait-Stil des Rahmens (Eigenwert oder "fuer alle"); nil = unlesbar
+local function portraitStyle(id)
+    local ok, c = pcall(Skin.GetConfig, id)
+    local p = ok and type(c) == "table" and c.portrait or nil
+    return type(p) == "table" and p.style or nil
+end
+
+--- Klassen-Wappen: lesbarer Klassen-Dateiname der Einheit oder false und Grund ("off" | "classicon" | "-" | "npc").
+--- Nur Spieler (UnitIsHumanPlayer bzw. UnitIsPlayer) mit lesbarer, nicht secret Klasse; Vorschau: Klasse des eigenen
+--- Charakters auf der Spieler-Buehne und bei Ziel-Art "player"
+function Deco.BadgeClass(sk)
+    local on = decoConfig().classBadge[sk.id] == true or (sk.id == "player" and S.ptest ~= nil and not sk.preview)
+    if not on then return false, "off" end
+    if portraitStyle(sk.id) == "classicon" then return false, "classicon" end -- das Portrait zeigt das Symbol schon
+    local unit
+    if sk.preview then
+        if sk.id ~= "player" and sk.previewKind ~= "player" then return false, "npc" end
+        unit = "player"
+    else
+        unit = Deco.BADGE_UNIT[sk.id]
+        if not (unit and unitExists(unit)) then return false, "-" end
+    end
+    local Class = ns.UnitPortrait and ns.UnitPortrait.ClassIcon
+    local cls = Class and Class.UnitClassFile and Class.UnitClassFile(unit) or nil
+    if not cls then return false, "npc" end
+    return cls
+end
+
+local function hideBadge(sk)
+    sk.cbSock:Hide()
+    sk.cbIcon:Hide()
+end
+
+local function refreshBadge(sk)
+    if not sk.cbSock then return end
+    local cls, why = Deco.BadgeClass(sk)
+    if not cls then
+        sk.cbClass, sk.cbState = nil, why
+        hideBadge(sk)
+        return
+    end
+    if sk.cbClass ~= cls then
+        local Class = ns.UnitPortrait.ClassIcon
+        local mode = Class.SetIcon and Class.SetIcon(sk.cbIcon, cls) or nil
+        if not mode then -- weder Atlas noch Kreissymbole: nichts zeigen
+            sk.cbClass, sk.cbState = nil, "noicon"
+            hideBadge(sk)
+            return
+        end
+        sk.cbClass, sk.cbMode = cls, mode
+    end
+    sk.cbState = cls
+    sk.cbSock:Show()
+    sk.cbIcon:Show()
+end
+Deco.RefreshBadge = function(sk) if sk and sk.applied then safe(refreshBadge, sk) end end
+
 function Deco.Refresh(sk)
     safe(refreshPvp, sk)
+    safe(refreshBadge, sk)
+    safe(refreshPlayerZier, sk)
     if Skin.Combat then safe(Skin.Combat.Refresh, sk) end
     if not sk.zBack then return end
     refreshTarget(sk)
@@ -1148,6 +1326,14 @@ function Deco.Remove(sk)
         sk.pvpSock:Hide()
         sk.pvpIcon:Hide()
         sk.pvpState, sk.pvpKind = nil, nil
+    end
+    if sk.cbSock then
+        hideBadge(sk)
+        sk.cbClass, sk.cbState = nil, nil
+    end
+    if sk.pzBack then
+        sk.pzKind = nil
+        placePlayerZier(sk)
     end
 end
 
@@ -1276,6 +1462,29 @@ function Deco.TestCommand(word)
     if S.test then ns.Print(L.FRAMES_DECO_TEST_ON, w) else ns.Print(L.FRAMES_DECO_TEST_OFF) end
 end
 
+function Deco.PlayerTestKind() return S.ptest end
+
+--- /vials test spieler <art> (1.2.4): Zier und Klassen-Wappen am Spielerrahmen ohne Einstellung; aus = wieder nach Profil
+function Deco.PlayerTestCommand(word)
+    local w = (word or ""):lower():match("^%s*(%S*)") or ""
+    local what = Deco.PLAYER_TEST_ARGS[w]
+    if not what then
+        ns.Print(L.FRAMES_PDECO_USAGE)
+        return
+    end
+    S.ptest = what ~= "off" and what or nil
+    local sk = Skin.Get("player")
+    if sk and sk.applied then
+        safe(refreshPlayerZier, sk)
+        safe(refreshBadge, sk)
+    elseif S.ptest then
+        ns.Print(L.FRAMES_PDECO_NOFRAME)
+    end
+    if S.ptest then ns.Print(L.FRAMES_PDECO_TEST_ON, w) else ns.Print(L.FRAMES_PDECO_TEST_OFF) end
+end
+Skin.RegisterTest("spieler", function(rest) Deco.PlayerTestCommand(rest) end)
+Skin.RegisterTest("player", function(rest) Deco.PlayerTestCommand(rest) end)
+
 -- Diagnose ----------------------------------------------------------------------------------------------------------------
 local function fmtEnd(v)
     if v == nil then return "-" end
@@ -1324,9 +1533,18 @@ function Deco.Debug()
     end
     table.sort(pvp)
     ns.Print("frames.pvp %s", #pvp > 0 and table.concat(pvp, " ") or "-")
+    local badges = {}
+    for _, id in ipairs({ "player", "target", "focus" }) do
+        local s = Skin.Get(id)
+        if s and s.cbSock then badges[#badges + 1] = string.format("%s:%s", id, tostring(s.cbState or "-")) end
+    end
+    local ps = Skin.Get("player")
+    ns.Print("frames.spieler zier=%s profil=%s test=%s wappen=%s", tostring(ps and ps.pzKind or "-"),
+        tostring(decoConfig().player), tostring(S.ptest or "-"), #badges > 0 and table.concat(badges, " ") or "-")
     ns.Print("frames.enden %s aufnahmen=%s errors=%d", table.concat(parts, " "),
         #sockets > 0 and table.concat(sockets, ",") or "-", S.errorCount)
     for i, e in ipairs(S.errors) do ns.Print("frames.ziel.error.%d %s", i, (e:gsub("|", "||"))) end
 end
 
 ns.AddHelp("HELP_FRAMES_TESTZIEL")
+ns.AddHelp("HELP_FRAMES_TESTSPIELER")

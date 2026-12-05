@@ -4,6 +4,9 @@
 -- die Vorschau steht in der Spalte rechts (UI/ConfigPreview.lua). Fasst keine Blizzard-Frames an; im Kampf bedienbar.
 -- Hotfix 1.1.4: "Blickrichtung" mit je einer Auswahl fuer Spieler und Ziel (portrait.mirrorPlayer/mirrorTarget, globale Felder:
 -- immer getrennt, unabhaengig vom Rahmen-Waehler; Standard = wie bisher), fuer alle Stile (auch statisch).
+-- 1.2.4 (W1/W2): Abschnitt "Zier & Klassen-Wappen" unter dem Hinweis - Spieler-Zier (unitframes.deco.player) und je ein Haken
+-- Klassen-Wappen fuer Spieler, Ziel und Fokus (deco.classBadge.<rahmen>); beides gilt immer "fuer alle" wie die Blickrichtung.
+-- "class" (Klassen-Ornamente, 1.2.5) wird noch nicht angeboten; ein so gespeichertes Profil zeigt "Keine" (wirkt auch so).
 local _, ns = ...
 local Skin, Portrait = ns.UnitFrameSkin, ns.UnitPortrait
 local Config, W = ns.Config, ns.Widgets
@@ -24,6 +27,18 @@ Tab.DESC = { static = "UI_PORTRAIT_DESC_STATIC", painting = "UI_PORTRAIT_DESC_PA
 Tab.FACING_ROW = 46 -- Hoehe einer Zeile Blickrichtung (Beschriftung + Auswahl)
 
 local function pctFmt(v) return ("%d %%"):format(v) end
+
+-- Spieler-Zier: Auswahlwerte (ohne "class", kommt mit 1.2.5) und Rahmen mit Klassen-Wappen
+Tab.DECO = { { value = "none", label = "UI_DECO_NONE" }, { value = "elite", label = "UI_DECO_ELITE" },
+    { value = "rare", label = "UI_DECO_RARE" }, { value = "rareelite", label = "UI_DECO_RAREELITE" },
+    { value = "boss", label = "UI_DECO_BOSS" } }
+Tab.BADGE_FRAMES = { "player", "target", "focus" }
+Tab.BADGE_X, Tab.BADGE_W = 300, 130 -- erster Haken, Abstand der Haken
+--- Anzeige der Spieler-Zier: unbekannte bzw. noch nicht angebotene Werte ("class") wie "Keine"
+function Tab.DecoValue(v)
+    for _, o in ipairs(Tab.DECO) do if o.value == v then return v end end
+    return "none"
+end
 
 -- Blickrichtung: Auswahlwerte <-> portrait.mirror
 Tab.FACING = { { value = "normal", label = "UI_PORTRAIT_FACING_NORMAL", mirror = false },
@@ -168,6 +183,27 @@ Config.RegisterPage("portrait", {
         page.note:SetWidth(700)
         if page.note.SetJustifyH then page.note:SetJustifyH("LEFT") end
         page.note:SetText(L.UI_PORTRAIT_NOTE)
+
+        -- Zier & Klassen-Wappen (1.2.4): globale Felder, immer "fuer alle"
+        local h2 = W.Header(page, L.UI_PORTRAIT_HEAD_DECO, 740)
+        h2:SetPoint("TOPLEFT", 0, -318 + dy)
+        W.Label(page, L.UI_DECO_PLAYER, 4, -344 + dy)
+        page.decoPlayer = W.Dropdown(page, 260, function(v) setAll(page, "deco.player", v) end)
+        page.decoPlayer:SetPoint("TOPLEFT", 4, -360 + dy)
+        local dopts = {}
+        for _, o in ipairs(Tab.DECO) do dopts[#dopts + 1] = { value = o.value, text = L[o.label] } end
+        page.decoPlayer:SetOptions(dopts)
+        page.decoPlayer:SetDefault("deco.player")
+        W.Tooltip(page.decoPlayer, function() return L.UI_DECO_PLAYER, L.UI_DECO_PLAYER_TIP end)
+        W.Label(page, L.UI_DECO_BADGE, Tab.BADGE_X, -344 + dy)
+        page.badge = {}
+        for i, id in ipairs(Tab.BADGE_FRAMES) do
+            local cb = W.CheckAt(page, L[FRAME_LABEL_KEY[id]], L.UI_DECO_BADGE_TIP, Tab.BADGE_X + (i - 1) * Tab.BADGE_W, -360 + dy,
+                function(v) setAll(page, "deco.classBadge." .. id, v) end, Tab.BADGE_W)
+            cb:SetDefault("deco.classBadge." .. id)
+            W.Tooltip(cb, function() return L.UI_DECO_BADGE .. ": " .. L[FRAME_LABEL_KEY[id]], L.UI_DECO_BADGE_TIP end)
+            page.badge[id] = cb
+        end
     end,
     refresh = function(page)
         local frame = page.scope:GetFrame()
@@ -185,6 +221,10 @@ Config.RegisterPage("portrait", {
         local all = Skin.GetConfig()
         local ap = type(all) == "table" and type(all.portrait) == "table" and all.portrait or Portrait.Defaults()
         for id, dd in pairs(page.facing) do dd:SetValue(facingValue(ap[Portrait.MIRROR_FIELD[id]])) end -- immer je Rahmen
+        local deco = type(all) == "table" and type(all.deco) == "table" and all.deco or {}
+        page.decoPlayer:SetValue(Tab.DecoValue(deco.player))
+        local cbs = type(deco.classBadge) == "table" and deco.classBadge or {}
+        for id, cb in pairs(page.badge) do cb:SetValue(cbs[id] == true) end
         local own = not page.scope:IsInherited()
         page.style:SetActive(own)
         page.intensity:SetActive(own and pc.style ~= "static")

@@ -1088,6 +1088,57 @@ local function blizzXpText(st)
     return nil
 end
 
+-- Blizzards XP-Text bleibt verdeckt, solange unser XP-Text an ist. Blizzard steuert den Text nur ueber Show/Hide
+-- (StatusTrackingBarMixin:UpdateTextVisibility -> Text:SetShown) und fasst sein Alpha nie an; ein einmaliges SetAlpha(0) beim
+-- Anwenden reicht aber nicht, wenn der Text erst spaeter existiert bzw. die Leiste nach dem Login neu aufgebaut/umgesetzt wird
+-- (Fehlerbild: nach Login/Reload liegt Blizzards Text ueber unserem, nach Schriftwechsel oder /vials on nicht). Darum: bei
+-- jedem Anwenden, jedem XP-Ereignis und nach den Blizzard-Methoden der Leiste frisch suchen und Alpha 0 setzen; ein Nachher-
+-- Haken auf SetAlpha des Textes holt jedes Zuruecksetzen sofort zurueck. Nur hooksecurefunc + SetAlpha (kein Taint).
+local xpOwner = setmetatable({}, { __mode = "k" })  -- Blizzard-Objekt (Leiste/Text) -> st
+local xpHooked = setmetatable({}, { __mode = "k" }) -- Blizzard-Objekt -> { [Methode] = true }
+local xpBarMethods = { "UpdateTextVisibility", "UpdateAll", "SetBarText", "ShowText", "HideText" }
+local xpKeeping = false
+
+local function xpHookOnce(obj, method, fn)
+    if type(_G.hooksecurefunc) ~= "function" then return end
+    local done = xpHooked[obj]
+    if not done then
+        done = {}
+        xpHooked[obj] = done
+    end
+    if done[method] or type(field(obj, method)) ~= "function" then return end
+    if pcall(_G.hooksecurefunc, obj, method, fn) then done[method] = true end
+end
+
+local keepXpHidden
+
+local function onXpObject(self)
+    local st = xpOwner[self]
+    if st and not xpKeeping then pcall(keepXpHidden, st) end
+end
+
+--- Blizzards XP-Text frisch suchen und auf Alpha 0 halten (nur wenn unser XP-Text an ist)
+keepXpHidden = function(st)
+    local x = st and st.textXP
+    if not (x and x.on) then return end
+    local bt = blizzXpText(st)
+    if not bt then return end
+    x.blizz = bt
+    xpOwner[bt] = st
+    xpHookOnce(bt, "SetAlpha", onXpObject)
+    xpKeeping = true
+    call(bt, "SetAlpha", 0)
+    xpKeeping = false
+end
+Text.KeepXpHidden = keepXpHidden
+
+local function hookXpBar(st)
+    local xb = st.xb
+    if not isObject(xb) then return end
+    xpOwner[xb] = st
+    for _, m in ipairs(xpBarMethods) do xpHookOnce(xb, m, onXpObject) end
+end
+
 local function xpParts()
     local p = Text.Config("xp").xp
     if testOn and not (p.curmax or p.percent or p.remaining or p.rested) then
@@ -1109,7 +1160,6 @@ function Text.AttachXP(st)
     local p = xpParts()
     local any = p.curmax or p.percent or p.remaining or p.rested
     local x = st.textXP
-    local bt = blizzXpText(st)
     if any and st.lb and st.lb.root then
         if not x then
             x = { lb = st.lb }
@@ -1132,10 +1182,8 @@ function Text.AttachXP(st)
         x.fs:SetTextColor(c[1], c[2], c[3], 1)
         x.parts, x.on = p, true
         x.frame:Show()
-        if bt then
-            x.blizz = bt
-            call(bt, "SetAlpha", 0)
-        end
+        hookXpBar(st)
+        keepXpHidden(st)
         if x.last then
             Text.UpdateXP(st, unpack(x.last, 1, 5))
         elseif not st.preview then -- Vorschau: Werte kommen nur ueber Text.UpdateXP

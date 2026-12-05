@@ -67,6 +67,7 @@ local function setIcon(tex, cls)
     end
     return nil
 end
+Class.SetIcon = setIcon -- auch fuer das Klassen-Wappen am Ring (Deco.lua, 1.2.4 W2)
 
 local function show(P)
     local s = P.s.classicon

@@ -574,6 +574,7 @@ function XP.OnEvent(event)
         for _, st in pairs(bars) do
             if st.applied then -- Blizzard kann Teile neu gesetzt bzw. Teiler neu angelegt haben (nur Alpha)
                 hideBlizzard(st)
+                if Skin.Text and Skin.Text.KeepXpHidden then Skin.Text.KeepXpHidden(st) end -- Blizzards XP-Text bleibt Alpha 0
                 refreshArt(st)
             end
         end

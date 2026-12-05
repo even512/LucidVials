@@ -4,7 +4,7 @@
 //   (ohne Flag)  Ziel: <WOW_DIR>\_forever_\Interface\AddOns\LucidVials
 //   --retail     Ziel: <WOW_DIR>\_retail_\Interface\AddOns\LucidVials
 //   --dry-run    zeigt nur, was passieren wuerde; schreibt und loescht nichts
-// Die TOC traegt beide Interface-Nummern (Retail 120105, Forever 16001) und wird unveraendert kopiert.
+// Die TOC traegt beide Interface-Nummern (Retail 120107, Forever 16001) und wird unveraendert kopiert.
 // WOW_DIR kommt aus der Datei .env im Projektordner (siehe .env.example).
 // Exit-Codes: 0 = ok, 1 = Fehler (fehlende/ungueltige Config, Quelle fehlt, Schreibfehler, unbekannte Option)
 //

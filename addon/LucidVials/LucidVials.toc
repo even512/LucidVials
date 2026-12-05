@@ -1,4 +1,4 @@
-## Interface: 120105, 16001
+## Interface: 120107, 16001
 ## Title: Lucid Vials
 ## Notes: Player, target and target-of-target frames as bronze glass vials with sloshing liquid health and mana, plus an experience tube.
 ## Notes-deDE: Spieler-, Ziel- und Ziel-des-Ziels-Rahmen als Glasphiolen in Bronze mit schwappender Flüssigkeit für Leben und Mana, dazu eine Erfahrungsröhre.

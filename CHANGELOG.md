@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4
+
+- Updated the interface version for Retail 12.1.7.
+- New player frame ornament (elite, rare, rare elite, boss) in the Portrait tab "Ornament & class crest"; try it with `/vials test player <kind>`.
+- New small class crest on the ring next to the portrait for player, target and focus (players only, off by default).
+- Fixed: Blizzard's XP text could show over the Vials text after login or /reload.
+
 ## 1.2.3
 
 - New pet frame: your pet gets a small vial in Blizzard's size and place, with its own portrait style, facing and numbers. Turn it off on the General tab to get Blizzard's frame back.
