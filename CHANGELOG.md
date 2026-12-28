@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5
+
+- Fixed: your energy and focus now fill smoothly as they regenerate instead of jumping about every two seconds.
+
 ## 1.2.4
 
 - Updated the interface version for Retail 12.1.7.

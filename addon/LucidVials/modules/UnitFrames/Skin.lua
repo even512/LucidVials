@@ -36,6 +36,10 @@ function Skin.KindOf(id) return Skin.KIND[id] or id end
 -- Ziel-des-Ziels-Rahmen, die (wie bei Blizzard) abgefragt werden: keine Einheiten-Ereignisse fuer targettarget/focustarget
 Skin.POLLED = { tot = true, focustarget = true }
 Skin.TOT_POLL = 0.25             -- s, Abfrage des Ziels des Ziels
+-- Energie und Fokus wachsen stetig, UNIT_POWER_UPDATE kommt dabei aber nur etwa alle 2 s (die Roehre sprang). Blizzards eigene
+-- Leiste liest UnitPower darum in jedem Bild (UnitFrameManaBar_OnUpdate); hier genuegt ein Takt, die Engine gleitet dazwischen.
+Skin.POWER_POLL = 0.05           -- s, Abfrage der eigenen Ressource
+Skin.POWER_POLLED = { ENERGY = true, FOCUS = true, ["#3"] = true, ["#2"] = true } -- Schluessel wie powerKey
 Skin.TEST_STEP = 1.6             -- s je Testwert
 Skin.TEST_MAX = 100
 Skin.TEST_SEQ = { 100, 72, 78, 41, 46, 88, 18, 25, 64, 100 } -- Testwerte (Leben); Ressource laeuft versetzt
@@ -367,10 +371,12 @@ local blocker = nil       -- Fremd-Addon oder nil
 local testActive = false
 local testTicker, testIndex = nil, 0
 local totTicker = nil
+local powerTicker = nil
 local hooksInstalled = false
 local errors, errorCount = {}, 0
 local reapplyQueued = false
 local setListening -- Ereignis-Anmeldung (unten definiert)
+local ensurePowerPoll -- Takt der eigenen Ressource (unten definiert)
 local hideSamples -- Beispielbuehnen abbauen (unten definiert)
 
 local function recordError(err)
@@ -894,6 +900,7 @@ local function recolor(sk)
     Liquid.SetTint(sk.health, healthTint(sk))
     Liquid.SetTint(sk.power, powerTint(sk))
     sk.powerKey = powerKey(sk)
+    if sk.id == "player" then ensurePowerPoll() end
 end
 
 --- Einheit neu: Farben, Texte, Werte einrasten
@@ -1102,6 +1109,37 @@ local function pollTot()
                 Liquid.SetTint(sk.power, powerTint(sk))
             end
         end
+    end
+end
+
+--- Eigene Ressource mit stetiger Regeneration (Energie, Fokus) im Takt nachlesen. Endet von selbst, wenn der Rahmen weg ist oder
+--- die Ressource wechselt; recolor (Anwenden, UNIT_DISPLAYPOWER) startet ihn wieder.
+local function powerPollWanted()
+    local sk = skins.player
+    return sk ~= nil and sk.applied == true and Skin.POWER_POLLED[sk.powerKey or ""] == true
+end
+
+local function pollPower()
+    if not powerPollWanted() then
+        if powerTicker then powerTicker:Cancel() end
+        powerTicker = nil
+        return
+    end
+    if testActive then return end
+    local sk = skins.player
+    local ok, raw = pcall(UnitPower, unitOf(sk))
+    -- lesbar und unveraendert (z. B. volle Energie): nichts zu tun. Secret: Compat.Num liefert nil, der Wert wird durchgereicht.
+    local cur = ok and Compat.Num(raw) or nil
+    if cur ~= nil and cur == Compat.Num(sk.power.lastValue) then return end
+    feed(sk, "power")
+end
+
+ensurePowerPoll = function()
+    if powerPollWanted() and not powerTicker then
+        powerTicker = C_Timer.NewTicker(Skin.POWER_POLL, function()
+            local ok, err = pcall(pollPower)
+            if not ok then recordError(err) end
+        end)
     end
 end
 
