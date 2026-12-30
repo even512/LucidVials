@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.6
+
+- New option "Color" for the party frames on the "Party & Raid" tab: show each member's health tube in their class color. The default stays green.
+
 ## 1.2.5
 
 - Fixed: your energy and focus now fill smoothly as they regenerate instead of jumping about every two seconds.

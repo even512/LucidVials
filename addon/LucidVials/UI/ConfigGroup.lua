@@ -173,6 +173,17 @@ local function buildHealthText(page, key, y)
     page[key .. "_healthText"] = dd
 end
 
+--- Farbe der Lebens-Roehren der klassischen Gruppe (1.2.6), rechts in der Zeile des Lebenstextes; Feldname page.party_color
+local function buildPartyColor(page, y)
+    W.Label(page, L.UI_TILE_COLOR, 370, y - 8)
+    local dd = W.Dropdown(page, 200, function(v) set(page, "party.color", v) end)
+    dd:SetPoint("TOPLEFT", 470, y)
+    dd:SetOptions({ { value = "green", text = L.UI_TILE_COLOR_GREEN }, { value = "class", text = L.UI_TILE_COLOR_CLASS } })
+    dd:SetDefault("party.color")
+    W.Tooltip(dd, function() return L.UI_TILE_COLOR, L.UI_PARTY_COLOR_TIP end)
+    page.party_color = dd
+end
+
 --- Block einer Rahmengruppe ab y (negativ) bauen; liefert die Hoehe
 local function buildBlock(page, b, y)
     local key = b.key
@@ -214,6 +225,7 @@ local function buildBlock(page, b, y)
         buildFx(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT)
         buildHealer(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT - Group.FX_HEIGHT)
         buildHealthText(page, key, y - Group.HEIGHT - Group.PARTS_HEIGHT - Group.FX_HEIGHT - Group.HEAL_HEIGHT)
+        buildPartyColor(page, y - Group.HEIGHT - Group.PARTS_HEIGHT - Group.FX_HEIGHT - Group.HEAL_HEIGHT)
         return Group.HEIGHT + Group.PARTS_HEIGHT + Group.FX_HEIGHT + Group.HEAL_HEIGHT + Group.TEXT_HEIGHT
     end
     if Group.IsTile(key) then
@@ -272,6 +284,7 @@ function Group.Refresh(page)
                 page["party_" .. def[1]]:SetValue(not (type(cfg.party) == "table" and cfg.party[def[1]] == false))
             end
             page.party_roleSize:SetValue(roleToUi(type(cfg.party) == "table" and cfg.party.roleSize or nil))
+            page.party_color:SetValue(type(cfg.party) == "table" and cfg.party.color or "green")
             page.party_animEvery:SetValue(type(cfg.party) == "table" and cfg.party.animEvery or 1)
         end
         if Group.IsTile(key) then

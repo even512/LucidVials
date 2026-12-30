@@ -116,6 +116,10 @@ Schema.HEALTH_TEXT_DEFAULT = "blizzard"
 Schema.PARTY_PARTS = { "role", "gem", "level", "auras" }
 local PARTY_PART_SET = { role = true, gem = true, level = true, auras = true }
 
+-- Farbe der Lebens-Roehren der klassischen Gruppe (1.2.6, party.color): green (Standard, wie bisher) | class = Klassenfarbe; gleiche
+-- Werte und gleicher Schluessel wie an den Kacheln (raidparty.color, raid.color)
+Schema.PARTY_COLOR_DEFAULT = "green"
+
 -- Raid-Kachel (Anhang R, Raid.lua) je Compact-Gruppe (raidparty, raid; nicht party): Form (liegende Roehre / Phiole hochkant),
 -- Mana-Roehre (nur Heiler / alle / keine), Fluessigkeitsfarbe (gruen / Klassenfarbe), Rollen-Plakette, Roehrenhoehe (Anteil der
 -- freien Kachelhoehe) und Schriftgroesse (0 = nach Kachelhoehe). Groesse und Lage der Kachel bestimmt Blizzards Bearbeitungsmodus.
@@ -178,6 +182,7 @@ local function validateGroup(name, x)
     if name == "party" then
         for k in pairs(PARTY_PART_SET) do out[k] = true end
         out.roleSize = Schema.ROLE_SIZE_DEFAULT
+        out.color = Schema.PARTY_COLOR_DEFAULT
         for k, v in pairs(Schema.NAME_DEFAULT) do out[k] = v end
     end
     local tile = Schema.TILE_GROUPS[name]
@@ -198,6 +203,8 @@ local function validateGroup(name, x)
             if type(v) == "number" and v == v and v >= R[1] and v <= R[2] then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif name == "party" and Schema.NAME_DEFAULT[k] ~= nil then
             if nameField(k, v) then out[k] = v elseif not bad then bad = name .. "." .. k end
+        elseif name == "party" and k == "color" then
+            if type(v) == "string" and Schema.TILE_ENUMS.color[v] then out[k] = v elseif not bad then bad = name .. "." .. k end
         elseif name == "party" and k == "roleSize" then
             if type(v) == "number" and v == v and v >= Schema.ROLE_SIZE[1] and v <= Schema.ROLE_SIZE[2] then out[k] = v
             elseif not bad then bad = name .. "." .. k end

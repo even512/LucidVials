@@ -441,8 +441,20 @@ function Party.NameColor(sk)
     return N[1], N[2], N[3]
 end
 
+--- Klassenfarbe der Lebens-Roehre (Einstellung party.color = "class"); nil => bisherige Farbe (Standard, Klasse nicht lesbar)
+local function classTint(sk)
+    local c = Skin.GetConfig().party
+    if type(c) ~= "table" or c.color ~= "class" then return nil end
+    local file = Party.ClassFile(sk)
+    if not file then return nil end
+    local r, g, b = Party.ClassColor(file)
+    return { tex = "mono", color = { r, g, b } }
+end
+
 local function healthTint(sk)
     if readFlag(_G.UnitIsConnected, sk.unit) == false then return Skin.TINTS.tapped end -- offline: grau wie Blizzard
+    local class = classTint(sk)
+    if class then return class end
     if readFlag(_G.UnitIsUnit, sk.unit, "player") == true then return Skin.TINTS.player end
     local stance = ns.Style and ns.Style.Stance and ns.Style.Stance(sk.unit)
     return Skin.TINTS[stance or "friendly"] or Skin.TINTS.friendly
@@ -1033,6 +1045,8 @@ local function onUnitEvent(event, unit)
         feed(sk, "maxpower")
         if Skin.Text then pcall(Skin.Text.Attach, sk, Party.ID) end
     elseif event == "UNIT_NAME_UPDATE" then
+        recolor(sk) -- die Klasse kann erst mit dem Namen lesbar werden (Klassenfarbe)
+        redraw(sk)
         updateText(sk)
         if sk.dec then safe(Party.SyncDecor, sk) end
     elseif event == "UNIT_LEVEL" then

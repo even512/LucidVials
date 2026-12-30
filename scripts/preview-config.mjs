@@ -20,7 +20,7 @@ import { pngUrl, renderHtml } from "./preview-unitframe.mjs";
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
-const out = path.resolve(ROOT, opt("--out", "../LucidVials-marketing/befunde/config/vorschau-config-v2.png"));
+const out = path.resolve(ROOT, opt("--out", "../.ablage/material/LucidVials-marketing/befunde/config/vorschau-config-v2.png"));
 const Z = Number(opt("--zoom", 1.5));
 const BG = opt("--bg", "dark");
 const MEDIA = path.join(ROOT, "addon", "LucidVials", "Media", "config");
